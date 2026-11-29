@@ -1,5 +1,15 @@
 # Changelog - TalentForgeAI (Frontend)
 
+## [2026-11-29] - Interview Question Metadata Hiding & Career Agent Resume-Focused Prompts (UI-Only)
+
+### Changed
+- **Interview Question UI (`InterviewConversation.tsx`, `ChatInterviewWorkspace.tsx`)**:
+  - Removed visible `Follow-up` and `(depth N)` metadata badges from the active interview question UI so candidates see a natural conversation flow without internal orchestration details.
+  - Underlying follow-up question generation, delivery, state fields (`isFollowUp`, `depth`), and API contracts remain unchanged.
+- **Career Agent Suggested Prompts (`AIAgent.tsx`)**:
+  - Replaced generic job-search, interview-prep, and roadmap suggestions in `SUGGESTED_PROMPTS` with 5 resume-focused prompts (*"How can I improve my ATS score?"*, *"What skills are missing from my resume?"*, *"What should I add to my resume to make it stronger?"*, *"Identify the weak areas in my resume."*, *"How can I improve my resume for my target role?"*).
+  - Preserved all existing welcome cards, quick-prompt chips, click handlers, message submission, chat state, and API integrations.
+
 ## [2026-11-23] - Interview Startup Sequencing, Camera Resource Lifecycle, Voice Watchdog & Transcript Print Removal
 
 ### Changed

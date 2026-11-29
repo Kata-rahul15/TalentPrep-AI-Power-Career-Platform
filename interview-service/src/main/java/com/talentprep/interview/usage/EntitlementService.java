@@ -87,6 +87,17 @@ public class EntitlementService {
     }
 
     /**
+     * Acquires a row lock on the user's usage record without mutating counts.
+     * Used when canonical lock ordering (InterviewUsage -> InterviewSession) must
+     * be established before verifying session transitions.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void lockUsage(UUID userId) {
+        if (userId == null || !enforced) return;
+        getOrCreateUsageWithLock(userId);
+    }
+
+    /**
      * Transitions a reserved session to consumed (e.g. when candidate starts or submits first answer).
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)

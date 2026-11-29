@@ -2,7 +2,9 @@ package com.talentprep.interview.repository;
 
 import com.talentprep.interview.entity.InterviewSession;
 import com.talentprep.interview.entity.enums.InterviewStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -15,6 +17,12 @@ import java.util.UUID;
 public interface InterviewSessionRepository extends JpaRepository<InterviewSession, UUID> {
 
     List<InterviewSession> findAllByUserIdOrderByCreatedAtDesc(UUID userId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT s FROM InterviewSession s WHERE s.id = :id")
+    Optional<InterviewSession> findByIdForUpdate(@Param("id") UUID id);
+
+    List<InterviewSession> findAllByStatusIn(List<InterviewStatus> statuses);
 
     @Query("SELECT s FROM InterviewSession s LEFT JOIN FETCH s.rounds WHERE s.id = :id")
     Optional<InterviewSession> findByIdWithRounds(@Param("id") UUID id);

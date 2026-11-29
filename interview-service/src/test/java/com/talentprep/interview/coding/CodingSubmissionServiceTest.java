@@ -208,4 +208,21 @@ class CodingSubmissionServiceTest {
         verify(roundRepository).save(round);
         verify(reportGenerationService, never()).generateReport(any());
     }
+
+    @Test
+    @DisplayName("Submitting code to an expired session rejects cleanly without invoking code runner")
+    void testExpiredCodingSubmissionRejected() {
+        session.setDurationMinutes(15);
+        session.setStartedAt(java.time.LocalDateTime.now().minusMinutes(20));
+        when(sessionRepository.findByIdForUpdate(sessionId)).thenReturn(Optional.of(session));
+
+        CodeSubmissionRequest request = new CodeSubmissionRequest();
+        request.setQuestionId(questionId);
+        request.setLanguage("java");
+        request.setCode("public class Main {}");
+
+        assertThrows(com.talentprep.interview.exception.InvalidSessionStateException.class, () ->
+                submissionService.submitCode(sessionId, request, userId));
+        verify(codeExecutionService, never()).judgeSubmission(any(), any(), any(), any());
+    }
 }

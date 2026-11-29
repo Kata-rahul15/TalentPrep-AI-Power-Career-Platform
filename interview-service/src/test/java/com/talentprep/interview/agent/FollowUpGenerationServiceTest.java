@@ -87,6 +87,47 @@ class FollowUpGenerationServiceTest {
     }
 
     @Test
+    void maximumFollowUpDepthOneMovesOn() {
+        var decision = service.decideFollowUp(
+                RoundType.TECHNICAL, "Explain transactions", "They provide atomicity",
+                null, CandidateContext.builder().targetRole("Java Developer").build(),
+                List.of(), 1, 0, 900, DifficultyLevel.MEDIUM);
+
+        assertEquals("MOVE_ON", decision.getDecision());
+    }
+
+    @Test
+    void maximumFollowUpCountOneMovesOn() {
+        var decision = service.decideFollowUp(
+                RoundType.TECHNICAL, "Explain transactions", "They provide atomicity",
+                null, CandidateContext.builder().targetRole("Java Developer").build(),
+                List.of(), 0, 1, 900, DifficultyLevel.MEDIUM);
+
+        assertEquals("MOVE_ON", decision.getDecision());
+    }
+
+    @Test
+    void sessionWideFollowUpBudgetReachedMovesOn() {
+        var decision = service.decideFollowUp(
+                RoundType.TECHNICAL, "Explain transactions", "They provide atomicity",
+                null, CandidateContext.builder().targetRole("Java Developer").build(),
+                List.of(), 0, 0, 900, DifficultyLevel.MEDIUM,
+                3, 3, 5, 6);
+
+        assertEquals("MOVE_ON", decision.getDecision());
+    }
+
+    @Test
+    void insufficientRemainingTimeMovesOn() {
+        var decision = service.decideFollowUp(
+                RoundType.TECHNICAL, "Explain transactions", "They provide atomicity",
+                null, CandidateContext.builder().targetRole("Java Developer").build(),
+                List.of(), 0, 0, 120, DifficultyLevel.MEDIUM);
+
+        assertEquals("MOVE_ON", decision.getDecision());
+    }
+
+    @Test
     void skippedAnswerMovesOnWithoutCallingAi() {
         var decision = service.decideFollowUp(
                 RoundType.TECHNICAL, "Explain transactions", "SKIPPED",

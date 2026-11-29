@@ -30,7 +30,6 @@ const generateCommandId = (): string => {
 export class InterviewWebSocketClient {
   private client: Client | null = null
   private subscription: StompSubscription | null = null
-  private topicSubscription: StompSubscription | null = null
   private callbacks: InterviewSocketCallbacks
   private status: WebSocketConnectionStatus = 'disconnected'
   private hasConnectedOnce = false
@@ -38,16 +37,15 @@ export class InterviewWebSocketClient {
   private needsTokenRefresh = false
   private needsCsrfRefresh = false
   private manualDisconnect = false
-  private sessionId?: string
   private seenEventIds = new Set<string>()
 
-  constructor(callbacks: InterviewSocketCallbacks = {}, sessionId?: string) {
+  constructor(callbacks: InterviewSocketCallbacks = {}, _sessionId?: string) {
     this.callbacks = callbacks
-    this.sessionId = sessionId
+    void _sessionId
   }
 
-  setSessionId(sessionId: string): void {
-    this.sessionId = sessionId
+  setSessionId(_sessionId: string): void {
+    void _sessionId
   }
 
   updateCallbacks(callbacks: InterviewSocketCallbacks): void {
@@ -151,27 +149,10 @@ export class InterviewWebSocketClient {
           }
           this.subscription = null
         }
-        if (this.topicSubscription) {
-          try {
-            this.topicSubscription.unsubscribe()
-          } catch {
-            // ignore stale topic cleanup error
-          }
-          this.topicSubscription = null
-        }
 
         this.subscription = client.subscribe('/user/queue/interviews/events', (frame: IMessage) => {
           this.handleIncomingFrame(frame)
         })
-
-        if (this.sessionId) {
-          this.topicSubscription = client.subscribe(
-            `/topic/interviews/${this.sessionId}`,
-            (frame: IMessage) => {
-              this.handleIncomingFrame(frame)
-            }
-          )
-        }
 
         const wasReconnect = this.hasConnectedOnce
         this.hasConnectedOnce = true
@@ -187,7 +168,6 @@ export class InterviewWebSocketClient {
 
       onDisconnect: () => {
         this.subscription = null
-        this.topicSubscription = null
         if (!this.manualDisconnect) {
           this.isReconnectCycle = true
           this.setStatus('reconnecting', null)
@@ -263,15 +243,6 @@ export class InterviewWebSocketClient {
         // ignore unsubscribe errors on closing socket
       }
       this.subscription = null
-    }
-
-    if (this.topicSubscription) {
-      try {
-        this.topicSubscription.unsubscribe()
-      } catch {
-        // ignore unsubscribe errors on closing socket
-      }
-      this.topicSubscription = null
     }
 
     const activeClient = this.client

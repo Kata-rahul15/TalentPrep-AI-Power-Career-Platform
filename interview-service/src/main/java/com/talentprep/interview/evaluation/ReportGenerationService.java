@@ -3,7 +3,9 @@ package com.talentprep.interview.evaluation;
 import com.talentprep.interview.entity.*;
 import com.talentprep.interview.entity.enums.InterviewStatus;
 import com.talentprep.interview.entity.enums.RoundType;
+import com.talentprep.interview.repository.InterviewQuestionRepository;
 import com.talentprep.interview.repository.InterviewReportRepository;
+import com.talentprep.interview.repository.InterviewRoundRepository;
 import com.talentprep.interview.repository.InterviewSessionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,12 +22,18 @@ public class ReportGenerationService {
 
     private final InterviewReportRepository reportRepository;
     private final InterviewSessionRepository sessionRepository;
+    private final InterviewRoundRepository roundRepository;
+    private final InterviewQuestionRepository questionRepository;
 
     public ReportGenerationService(
             InterviewReportRepository reportRepository,
-            InterviewSessionRepository sessionRepository) {
+            InterviewSessionRepository sessionRepository,
+            InterviewRoundRepository roundRepository,
+            InterviewQuestionRepository questionRepository) {
         this.reportRepository = reportRepository;
         this.sessionRepository = sessionRepository;
+        this.roundRepository = roundRepository;
+        this.questionRepository = questionRepository;
     }
 
     @Transactional
@@ -34,10 +42,20 @@ public class ReportGenerationService {
 
         InterviewReport existingReport = reportRepository.findBySessionId(session.getId()).orElse(null);
         if (existingReport != null) {
+            if (session.getStatus() != InterviewStatus.REPORT_GENERATED) {
+                session.setStatus(InterviewStatus.REPORT_GENERATED);
+                if (session.getCompletedAt() == null) {
+                    session.setCompletedAt(LocalDateTime.now());
+                }
+                sessionRepository.save(session);
+            }
             return existingReport;
         }
 
-        List<InterviewRound> rounds = session.getRounds() != null ? session.getRounds() : List.of();
+        List<InterviewRound> rounds = roundRepository.findAllBySessionIdOrderByRoundOrderAsc(session.getId());
+        if (rounds == null || rounds.isEmpty()) {
+            rounds = session.getRounds() != null ? session.getRounds() : List.of();
+        }
         List<Map<String, Object>> roundBreakdowns = new ArrayList<>();
         Set<String> allStrengths = new LinkedHashSet<>();
         Set<String> allWeaknesses = new LinkedHashSet<>();
@@ -59,7 +77,10 @@ public class ReportGenerationService {
             int roundFailedTests = 0;
             List<Map<String, Object>> questionDetails = new ArrayList<>();
 
-            List<InterviewQuestion> questions = round.getQuestions() != null ? round.getQuestions() : List.of();
+            List<InterviewQuestion> questions = questionRepository.findAllByRoundIdOrderByQuestionOrderAsc(round.getId());
+            if (questions == null || questions.isEmpty()) {
+                questions = round.getQuestions() != null ? round.getQuestions() : List.of();
+            }
             for (InterviewQuestion question : questions) {
                 InterviewAnswer answer = question.getAnswer();
                 if (answer != null && answer.getEvaluation() != null) {

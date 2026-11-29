@@ -712,3 +712,66 @@ test('Test 19 – Pre-Interview Device Setup: React Strict Mode Asynchronous Mou
   await p1
   assert.equal(orphanedTrackStopped, true, 'Orphaned stream tracks from unmounted run must be stopped immediately')
 })
+
+test('Test 20 – Transcript Hydration Filters Unanswered PENDING/READY Items and Marks Completed Items Spoken', () => {
+  const spoken = new Set()
+  const transcriptItems = [
+    { questionId: 'q-1', questionText: 'Q1 text', answerText: 'A1 text', status: 'ANSWERED' },
+    { questionId: 'q-2', questionText: 'Q2 text', answerText: null, status: 'PENDING' },
+    { questionId: 'q-3', questionText: 'Q3 ready', answerText: null, status: 'READY' },
+  ]
+
+  const completedItems = transcriptItems.filter(
+    (item) => item.status !== 'PENDING' && item.status !== 'READY'
+  )
+  assert.equal(completedItems.length, 1)
+  assert.equal(completedItems[0].questionId, 'q-1')
+  completedItems.forEach((item) => spoken.add(item.questionId))
+  assert.equal(spoken.has('q-1'), true)
+  assert.equal(spoken.has('q-2'), false)
+})
+
+test('Test 21 – Conversational Evaluation Stays Silent Without Blocking Modal While Coding Opens Modal', () => {
+  let modalEvaluation = null
+  let isEvaluating = true
+
+  const handleEvent = (eventType, payload, inCodingRound) => {
+    if (eventType === 'ANSWER_EVALUATED') {
+      isEvaluating = false
+      // Silent in conversational chat/voice interviews
+      return
+    }
+    if (eventType === 'EVALUATION_COMPLETED' && inCodingRound) {
+      isEvaluating = false
+      modalEvaluation = payload
+    }
+  }
+
+  handleEvent('ANSWER_EVALUATED', { evaluationId: 'eval-1', score: 85 }, false)
+  assert.equal(isEvaluating, false)
+  assert.equal(modalEvaluation, null, 'Chat/Voice ANSWER_EVALUATED must not open blocking modal')
+
+  handleEvent('EVALUATION_COMPLETED', { evaluationId: 'eval-2', score: 100 }, true)
+  assert.equal(modalEvaluation?.evaluationId, 'eval-2', 'Coding evaluation opens modal as expected')
+})
+
+test('Test 22 – Synchronous Stage Ref Transition & Stable Coding Round Detection', () => {
+  let stageRef = 'GREETING'
+  const transitionStage = (next) => {
+    stageRef = next
+  }
+
+  const session = {
+    currentRoundIndex: 0,
+    rounds: [{ roundOrder: 1, roundType: 'CODING' }],
+  }
+  const activeQuestion = null
+
+  const isCodingRound =
+    session.rounds?.[session.currentRoundIndex || 0]?.roundType === 'CODING' ||
+    activeQuestion?.roundType === 'CODING'
+  assert.equal(isCodingRound, true, 'Coding workspace stays detected during greeting before Q1 arrives')
+
+  transitionStage('FIRST_QUESTION')
+  assert.equal(stageRef, 'FIRST_QUESTION', 'Stage ref must update synchronously before child handlers run')
+})

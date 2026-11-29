@@ -26,7 +26,7 @@ export type InterviewStatus =
 
 export type RoundStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED'
 
-export type QuestionStatus = 'PENDING' | 'ANSWERED' | 'SKIPPED'
+export type QuestionStatus = 'READY' | 'PENDING' | 'ANSWERED' | 'SKIPPED'
 
 export type PlanType = 'FREE' | 'PRO' | 'ENTERPRISE' | 'UNLIMITED'
 
@@ -161,6 +161,9 @@ export interface CurrentInterviewStateResponse {
   currentRoundIndex: number
   turnSequence: number
   currentQuestion: InterviewQuestionResponse | null
+  isInterviewerThinking?: boolean
+  isEvaluating?: boolean
+  isCompleted?: boolean
   remainingSeconds: number | null
   completed: boolean
 }
@@ -430,16 +433,22 @@ export type InterviewEventType =
   | 'INTERVIEW_STARTED'
   | 'QUESTION_GENERATED'
   | 'NEXT_QUESTION_READY'
+  | 'FOLLOW_UP_READY'
   | 'NO_MORE_QUESTIONS'
+  | 'ANSWER_SUBMITTED'
+  | 'INTERVIEWER_THINKING'
   | 'EVALUATION_STARTED'
   | 'EVALUATION_COMPLETED'
+  | 'ANSWER_EVALUATED'
   | 'ROUND_COMPLETED'
   | 'INTERVIEW_PAUSED'
   | 'INTERVIEW_RESUMED'
   | 'QUESTION_SKIPPED'
   | 'INTERVIEW_COMPLETED'
+  | 'REPORT_READY'
   | 'SESSION_COMPLETED'
   | 'COMMAND_FAILED'
+  | 'INTERVIEW_ERROR'
   | 'ERROR'
 
 export interface InterviewEvent<TPayload = unknown> {

@@ -184,12 +184,6 @@ export default function ChatInterviewWorkspace({
               {question.topic}
             </span>
           )}
-
-          {question.isFollowUp && (
-            <span className="text-[11px] font-mono text-[#080908] bg-[#CDF22B]/20 border border-[#CDF22B]/40 px-2 py-0.5 rounded-md">
-              Follow-up {question.depth ? `(depth ${question.depth})` : ''}
-            </span>
-          )}
         </div>
 
         <div className="flex items-center gap-3">

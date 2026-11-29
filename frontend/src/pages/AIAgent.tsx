@@ -27,11 +27,11 @@ import { cn } from '@/lib/utils'
 type AgentTab = 'chat' | 'find_jobs' | 'match_jd'
 
 const SUGGESTED_PROMPTS = [
-  'Find Java Backend Developer jobs for me.',
-  'Review my career profile and suggest improvements.',
-  'Help me prepare for a technical interview.',
-  'What skills should I learn to become a better Java developer?',
-  'Help me improve my resume for a particular job.',
+  'How can I improve my ATS score?',
+  'What skills are missing from my resume?',
+  'What should I add to my resume to make it stronger?',
+  'Identify the weak areas in my resume.',
+  'How can I improve my resume for my target role?',
 ]
 
 function CodeBlock({ code, language }: { code: string; language?: string }) {

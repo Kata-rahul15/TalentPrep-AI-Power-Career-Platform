@@ -85,6 +85,11 @@ export function useSpeechRecognition(lang = 'en-IN'): UseSpeechRecognitionResult
   const [isListening, setIsListening] = useState(false)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [permissionStatus, setPermissionStatus] = useState<MicrophonePermissionState>('unknown')
+  const permissionStatusRef = useRef<MicrophonePermissionState>('unknown')
+  const updatePermissionStatus = useCallback((next: MicrophonePermissionState) => {
+    permissionStatusRef.current = next
+    setPermissionStatus(next)
+  }, [])
   const [error, setError] = useState<string | null>(null)
 
   // Accumulation refs to guarantee zero text duplication across restarts and interim results
@@ -126,12 +131,12 @@ export function useSpeechRecognition(lang = 'en-IN'): UseSpeechRecognitionResult
         try {
           const status = await navigator.permissions.query({ name: 'microphone' as PermissionName })
           if (status.state === 'granted') {
-            setPermissionStatus('granted')
+            updatePermissionStatus('granted')
             setError(null)
             return true
           }
           if (status.state === 'denied') {
-            setPermissionStatus('denied')
+            updatePermissionStatus('denied')
             setError('Microphone permission denied. Please allow microphone access in your browser settings to speak.')
             return false
           }
@@ -146,7 +151,7 @@ export function useSpeechRecognition(lang = 'en-IN'): UseSpeechRecognitionResult
         const hasAudioInput = devices.some((d) => d.kind === 'audioinput')
         if (!hasAudioInput && devices.length > 0) {
           setError('Microphone unavailable. No microphone input device was found on this system.')
-          setPermissionStatus('denied')
+          updatePermissionStatus('denied')
           return false
         }
       }
@@ -154,12 +159,12 @@ export function useSpeechRecognition(lang = 'en-IN'): UseSpeechRecognitionResult
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       // Release media stream tracks immediately so Web Speech API has exclusive device access
       stream.getTracks().forEach((track) => track.stop())
-      setPermissionStatus('granted')
+      updatePermissionStatus('granted')
       setError(null)
       return true
     } catch (err: unknown) {
       const errName = (err as { name?: string })?.name
-      setPermissionStatus('denied')
+      updatePermissionStatus('denied')
       if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
         setError('Microphone permission denied. Please allow microphone access in your browser to speak.')
       } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
@@ -171,7 +176,7 @@ export function useSpeechRecognition(lang = 'en-IN'): UseSpeechRecognitionResult
       }
       return false
     }
-  }, [])
+  }, [updatePermissionStatus])
 
   const stopListening = useCallback(() => {
     isRecordingIntentRef.current = false
@@ -308,7 +313,7 @@ export function useSpeechRecognition(lang = 'en-IN'): UseSpeechRecognitionResult
         isRecordingIntentRef.current = false
         setIsListening(false)
         setIsSpeaking(false)
-        setPermissionStatus('denied')
+        updatePermissionStatus('denied')
         setError('Microphone permission denied. Please allow microphone access in your browser settings to speak.')
         return
       }
@@ -380,7 +385,7 @@ export function useSpeechRecognition(lang = 'en-IN'): UseSpeechRecognitionResult
         setError('Failed to start speech recognition. Please check microphone permissions or switch to chat.')
       }
     }
-  }, [SpeechRecognitionClass, lang])
+  }, [SpeechRecognitionClass, lang, updatePermissionStatus])
 
   useEffect(() => {
     createAndStartRecognitionRef.current = startRecognitionInstance
@@ -401,7 +406,7 @@ export function useSpeechRecognition(lang = 'en-IN'): UseSpeechRecognitionResult
       setIsListening(true)
 
       // Verify microphone permission before launching recognition if not already granted
-      if (permissionStatus !== 'granted') {
+      if (permissionStatusRef.current !== 'granted') {
         const hasPermission = await requestMicrophonePermission()
         if (!hasPermission) {
           isRecordingIntentRef.current = false
@@ -414,7 +419,7 @@ export function useSpeechRecognition(lang = 'en-IN'): UseSpeechRecognitionResult
     } finally {
       isStartingRef.current = false
     }
-  }, [SpeechRecognitionClass, permissionStatus, requestMicrophonePermission])
+  }, [SpeechRecognitionClass, requestMicrophonePermission])
 
   const resetTranscript = useCallback(() => {
     baseTranscriptRef.current = ''

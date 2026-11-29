@@ -47,6 +47,8 @@ export function useInterviewSession(sessionId?: string, enabled = true) {
     },
     enabled: Boolean(sessionId && sessionId.trim()) && enabled,
     staleTime: 10 * 1000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 }
 
@@ -61,7 +63,9 @@ export function useInterviewQuestion(sessionId?: string, enabled = true) {
       return state.currentQuestion
     },
     enabled: Boolean(sessionId) && enabled,
-    staleTime: 0,
+    staleTime: 30 * 1000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 }
 

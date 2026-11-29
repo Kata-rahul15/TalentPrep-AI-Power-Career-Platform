@@ -12,22 +12,28 @@ import com.talentprep.interview.entity.enums.QuestionStatus;
 import com.talentprep.interview.entity.enums.RoundStatus;
 import com.talentprep.interview.evaluation.ReportGenerationService;
 import com.talentprep.interview.exception.InterviewNotFoundException;
+import com.talentprep.interview.exception.InvalidSessionStateException;
 import com.talentprep.interview.exception.UnauthorizedSessionException;
 import com.talentprep.interview.repository.InterviewQuestionRepository;
 import com.talentprep.interview.repository.InterviewRoundRepository;
 import com.talentprep.interview.repository.InterviewSessionRepository;
-import lombok.RequiredArgsConstructor;
+import com.talentprep.interview.websocket.dto.InterviewEvent;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
 import java.util.*;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class CodingSubmissionService {
+
+    private static final String USER_DESTINATION = "/queue/interviews/events";
 
     private final InterviewSessionRepository sessionRepository;
     private final InterviewQuestionRepository questionRepository;
@@ -35,6 +41,36 @@ public class CodingSubmissionService {
     private final CodeExecutionService codeExecutionService;
     private final CodingProblemBankService problemBankService;
     private final ReportGenerationService reportGenerationService;
+    private final SimpMessagingTemplate messagingTemplate;
+
+    public CodingSubmissionService(
+            InterviewSessionRepository sessionRepository,
+            InterviewQuestionRepository questionRepository,
+            InterviewRoundRepository roundRepository,
+            CodeExecutionService codeExecutionService,
+            CodingProblemBankService problemBankService,
+            ReportGenerationService reportGenerationService) {
+        this(sessionRepository, questionRepository, roundRepository, codeExecutionService,
+                problemBankService, reportGenerationService, null);
+    }
+
+    @Autowired
+    public CodingSubmissionService(
+            InterviewSessionRepository sessionRepository,
+            InterviewQuestionRepository questionRepository,
+            InterviewRoundRepository roundRepository,
+            CodeExecutionService codeExecutionService,
+            CodingProblemBankService problemBankService,
+            ReportGenerationService reportGenerationService,
+            SimpMessagingTemplate messagingTemplate) {
+        this.sessionRepository = sessionRepository;
+        this.questionRepository = questionRepository;
+        this.roundRepository = roundRepository;
+        this.codeExecutionService = codeExecutionService;
+        this.problemBankService = problemBankService;
+        this.reportGenerationService = reportGenerationService;
+        this.messagingTemplate = messagingTemplate;
+    }
 
     @Transactional
     public CodeRunResult runCode(UUID sessionId, CodeSubmissionRequest request, UUID userId) {
@@ -57,13 +93,27 @@ public class CodingSubmissionService {
 
     @Transactional
     public AnswerEvaluationResponseDto submitCode(UUID sessionId, CodeSubmissionRequest request, UUID userId) {
-        InterviewSession session = requireOwnedSession(sessionId, userId);
-        InterviewQuestion question = questionRepository.findById(request.getQuestionId())
+        // Canonical lock order: InterviewSession -> InterviewRound -> InterviewQuestion
+        InterviewSession session = requireOwnedSessionForUpdate(sessionId, userId);
+        if (session.getStatus() != InterviewStatus.IN_PROGRESS && session.getStatus() != InterviewStatus.ROUND_TRANSITION) {
+            throw new InvalidSessionStateException("Cannot submit code when session is in status: " + session.getStatus());
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        if (session.isTimeExpired(now)) {
+            throw new InvalidSessionStateException("Interview session duration has expired.");
+        }
+
+        InterviewQuestion question = questionRepository.findByIdForUpdate(request.getQuestionId())
+                .or(() -> questionRepository.findById(request.getQuestionId()))
                 .orElseThrow(() -> new IllegalArgumentException("Question not found: " + request.getQuestionId()));
         requireQuestionBelongsToSession(question, sessionId);
 
         if (question.getQuestionStatus() == QuestionStatus.ANSWERED) {
             throw new IllegalStateException("Question has already been answered and evaluated.");
+        }
+        if (question.getQuestionStatus() == QuestionStatus.SKIPPED || question.getQuestionStatus() == QuestionStatus.READY) {
+            throw new InvalidSessionStateException("Question is not active for submission.");
         }
 
         String language = request.getLanguage() != null ? request.getLanguage() : "java";
@@ -181,38 +231,78 @@ public class CodingSubmissionService {
         questionRepository.save(question);
 
         // 6. Update round progression
-        InterviewRound round = question.getRound();
+        InterviewRound round = roundRepository.findByIdForUpdate(question.getRound().getId())
+                .orElse(question.getRound());
         int completedCount = round.getCompletedQuestionCount() != null ? round.getCompletedQuestionCount() + 1 : 1;
         round.setCompletedQuestionCount(completedCount);
 
         int targetQuestionCount = round.getTargetQuestionCount() != null ? round.getTargetQuestionCount() : 1;
         boolean roundCompleted = completedCount >= targetQuestionCount;
+        LocalDateTime completionNow = LocalDateTime.now();
         if (roundCompleted) {
             round.setStatus(RoundStatus.COMPLETED);
-            round.setCompletedAt(LocalDateTime.now());
+            if (round.getCompletedAt() == null) {
+                round.setCompletedAt(completionNow);
+            }
         } else {
             round.setStatus(RoundStatus.IN_PROGRESS);
         }
         roundRepository.save(round);
 
-        // 7. Check if interview completed
+        // 7. Check if interview completed (by round exhaustion or timer expiry during judging)
         boolean interviewCompleted = false;
         int currentRoundIdx = session.getCurrentRoundIndex() != null ? session.getCurrentRoundIndex() : 0;
-        int totalRounds = session.getRounds() != null ? session.getRounds().size() : 1;
+        List<InterviewRound> allRounds = roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId);
+        if (allRounds == null || allRounds.isEmpty()) {
+            allRounds = session.getRounds() != null ? session.getRounds() : List.of(round);
+        }
+        int totalRounds = allRounds.size();
+        boolean expiredDuringJudging = session.isTimeExpired(completionNow);
 
-        if (roundCompleted) {
-            if (currentRoundIdx + 1 >= totalRounds) {
-                session.setStatus(InterviewStatus.COMPLETED);
-                session.setCompletedAt(LocalDateTime.now());
-                interviewCompleted = true;
-                sessionRepository.save(session);
-                // Immediately generate the authoritative final report!
-                reportGenerationService.generateReport(session);
-            } else {
-                session.setStatus(InterviewStatus.ROUND_TRANSITION);
-                session.setCurrentRoundIndex(currentRoundIdx + 1);
-                sessionRepository.save(session);
+        if ((roundCompleted && currentRoundIdx + 1 >= totalRounds) || expiredDuringJudging) {
+            if (expiredDuringJudging) {
+                for (InterviewRound r : allRounds) {
+                    if (r.getStatus() == RoundStatus.IN_PROGRESS || r.getStatus() == RoundStatus.PENDING) {
+                        r.setStatus(RoundStatus.COMPLETED);
+                        if (r.getCompletedAt() == null) r.setCompletedAt(completionNow);
+                        roundRepository.save(r);
+                    }
+                }
             }
+            List<InterviewQuestion> readyQuestions = questionRepository
+                    .findAllBySessionIdAndQuestionStatus(sessionId, QuestionStatus.READY);
+            if (!readyQuestions.isEmpty()) {
+                questionRepository.deleteAll(readyQuestions);
+            }
+
+            session.setStatus(InterviewStatus.COMPLETED);
+            session.setCompletedAt(completionNow);
+            session.setPausedAt(null);
+            interviewCompleted = true;
+            sessionRepository.save(session);
+            reportGenerationService.generateReport(session);
+
+            UUID completedSessionId = session.getId();
+            UUID ownerId = session.getUserId();
+            int seq = session.getTurnSequence() != null ? session.getTurnSequence() : 0;
+            afterCommit(() -> {
+                publishEvent(ownerId, completedSessionId, seq, "INTERVIEW_COMPLETED", Map.of("sessionId", completedSessionId));
+                publishEvent(ownerId, completedSessionId, seq, "REPORT_READY", Map.of("sessionId", completedSessionId));
+            });
+        } else if (roundCompleted) {
+            session.setStatus(InterviewStatus.ROUND_TRANSITION);
+            session.setCurrentRoundIndex(currentRoundIdx + 1);
+            sessionRepository.save(session);
+            UUID sId = session.getId();
+            UUID ownerId = session.getUserId();
+            int seq = session.getTurnSequence() != null ? session.getTurnSequence() : 0;
+            int nextIdx = session.getCurrentRoundIndex();
+            InterviewRound nextRound = allRounds.get(nextIdx);
+            afterCommit(() -> publishEvent(ownerId, sId, seq, "ROUND_COMPLETED", Map.of(
+                    "completedRoundOrder", round.getRoundOrder(),
+                    "completedRoundType", round.getRoundType().name(),
+                    "nextRoundIndex", nextIdx,
+                    "nextRoundType", nextRound.getRoundType().name())));
         }
 
         return AnswerEvaluationResponseDto.builder()
@@ -240,6 +330,29 @@ public class CodingSubmissionService {
                 .build();
     }
 
+    private void publishEvent(UUID userId, UUID sessionId, int turnSequence, String eventType, Object payload) {
+        if (messagingTemplate == null || userId == null) return;
+        try {
+            InterviewEvent event = InterviewEvent.of(eventType, sessionId, turnSequence, payload);
+            messagingTemplate.convertAndSendToUser(userId.toString(), USER_DESTINATION, event);
+        } catch (Exception ex) {
+            log.warn("Unable to publish coding event {} for session {}: {}", eventType, sessionId, ex.getMessage());
+        }
+    }
+
+    private void afterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
+    }
+
     private void requireQuestionBelongsToSession(InterviewQuestion question, UUID sessionId) {
         if (question.getRound() == null || question.getRound().getSession() == null
                 || !sessionId.equals(question.getRound().getSession().getId())) {
@@ -249,6 +362,16 @@ public class CodingSubmissionService {
 
     private InterviewSession requireOwnedSession(UUID sessionId, UUID userId) {
         InterviewSession session = sessionRepository.findById(sessionId)
+                .orElseThrow(() -> new InterviewNotFoundException(sessionId));
+        if (!session.getUserId().equals(userId)) {
+            throw new UnauthorizedSessionException(sessionId, userId);
+        }
+        return session;
+    }
+
+    private InterviewSession requireOwnedSessionForUpdate(UUID sessionId, UUID userId) {
+        InterviewSession session = sessionRepository.findByIdForUpdate(sessionId)
+                .or(() -> sessionRepository.findById(sessionId))
                 .orElseThrow(() -> new InterviewNotFoundException(sessionId));
         if (!session.getUserId().equals(userId)) {
             throw new UnauthorizedSessionException(sessionId, userId);

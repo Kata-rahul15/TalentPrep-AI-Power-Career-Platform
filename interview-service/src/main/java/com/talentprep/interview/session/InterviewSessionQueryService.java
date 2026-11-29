@@ -88,7 +88,9 @@ public class InterviewSessionQueryService {
     public InterviewDetailReviewResponse getInterviewDetail(UUID sessionId, UUID userId) {
         InterviewSession session = requireOwnedSession(sessionId, userId);
         List<InterviewRound> rounds = roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId);
-        List<InterviewQuestion> questions = questionRepository.findAllBySessionId(sessionId);
+        List<InterviewQuestion> questions = questionRepository.findAllBySessionId(sessionId).stream()
+                .filter(q -> q.getQuestionStatus() != com.talentprep.interview.entity.enums.QuestionStatus.READY)
+                .toList();
         Optional<InterviewReport> reportOpt = reportRepository.findBySessionId(sessionId);
 
         List<InterviewDetailReviewResponse.InterviewRoundReviewDto> roundDtos = rounds.stream()
@@ -210,13 +212,20 @@ public class InterviewSessionQueryService {
         InterviewSession session = requireOwnedSession(sessionId, userId);
         List<InterviewTranscriptResponse.TranscriptItem> items = new ArrayList<>();
         for (InterviewQuestion question : questionRepository.findAllBySessionId(sessionId)) {
+            if (question.getQuestionStatus() == com.talentprep.interview.entity.enums.QuestionStatus.READY) {
+                continue;
+            }
             InterviewAnswer answer = question.getAnswer();
             AnswerEvaluation evaluation = answer != null ? answer.getEvaluation() : null;
             items.add(InterviewTranscriptResponse.TranscriptItem.builder()
+                    .questionId(question.getId())
                     .roundOrder(question.getRound().getRoundOrder())
                     .roundType(question.getRound().getRoundType().name())
                     .questionOrder(question.getQuestionOrder())
                     .questionText(question.getQuestionText())
+                    .questionCategory(question.getQuestionCategory())
+                    .isFollowUp(question.getIsFollowUp())
+                    .status(question.getQuestionStatus())
                     .answerText(answer != null ? answer.getAnswerText() : null)
                     .score(evaluation != null ? evaluation.getScore() : null)
                     .feedback(evaluation != null ? evaluation.getFeedback() : null)

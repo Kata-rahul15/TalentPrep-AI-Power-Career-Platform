@@ -88,7 +88,11 @@ class InterviewSessionServiceTest {
         questionPreparationWorker = Mockito.mock(QuestionPreparationWorker.class);
         questionFlowCoordinator = Mockito.mock(com.talentprep.interview.session.QuestionFlowCoordinator.class);
         messagingTemplate = Mockito.mock(SimpMessagingTemplate.class);
-        questionService = new InterviewQuestionService(questionRepository, interviewAgent, roundRepository);
+        questionService = new InterviewQuestionService(
+                questionRepository,
+                interviewAgent,
+                roundRepository,
+                Mockito.mock(com.talentprep.interview.coding.service.CodingProblemBankService.class));
         answerService = new InterviewAnswerService(answerRepository, questionRepository, evaluationService, taskRepository);
         reportGenerationService = Mockito.mock(ReportGenerationService.class);
         codeExecutionService = Mockito.mock(CodeExecutionService.class);
@@ -286,6 +290,7 @@ class InterviewSessionServiceTest {
                 .build();
 
         when(sessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        when(sessionRepository.findByIdForUpdate(sessionId)).thenReturn(Optional.of(session));
         when(roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId)).thenReturn(List.of(round));
         when(interviewAgent.askNextQuestion(any(), any(), any(), any(), eq(1), eq(4))).thenReturn(
                 AgentQuestionResponse.builder()
@@ -306,6 +311,11 @@ class InterviewSessionServiceTest {
         assertEquals("Explain Spring bean lifecycle.", qResponse.getQuestionText());
         assertEquals(InterviewStatus.IN_PROGRESS, session.getStatus());
         verify(entitlementService).consumeSessionQuota(userId);
+        verify(messagingTemplate).convertAndSendToUser(eq(userId.toString()), eq("/queue/interviews/events"),
+                argThat((com.talentprep.interview.websocket.dto.InterviewEvent e) -> "INTERVIEW_STARTED".equals(e.eventType())));
+        verify(messagingTemplate, never()).convertAndSendToUser(any(), any(),
+                argThat((com.talentprep.interview.websocket.dto.InterviewEvent e) -> "NEXT_QUESTION_READY".equals(e.eventType())));
+        verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
     }
 
     @Test
@@ -362,7 +372,9 @@ class InterviewSessionServiceTest {
                 .build();
 
         when(questionRepository.findById(questionId)).thenReturn(Optional.of(question));
+        when(questionRepository.findByIdForUpdate(questionId)).thenReturn(Optional.of(question));
         when(sessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        when(sessionRepository.findByIdForUpdate(sessionId)).thenReturn(Optional.of(session));
         when(answerRepository.save(any())).thenAnswer(i -> {
             InterviewAnswer a = i.getArgument(0);
             a.setId(UUID.randomUUID());
@@ -453,14 +465,204 @@ class InterviewSessionServiceTest {
                 .build();
 
         when(sessionRepository.findById(sessionId)).thenReturn(Optional.of(expiredSession));
+        when(sessionRepository.findByIdForUpdate(sessionId)).thenReturn(Optional.of(expiredSession));
         when(roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId)).thenReturn(List.of(activeRound));
 
         InterviewQuestionResponse next = sessionService.getNextQuestion(sessionId, userId);
 
         assertNull(next);
-        assertEquals(InterviewStatus.COMPLETED, expiredSession.getStatus());
-        assertEquals(RoundStatus.COMPLETED, activeRound.getStatus());
-        verify(reportGenerationService).generateReport(expiredSession);
+        verify(questionFlowCoordinator).expireSessionLocked(eq(expiredSession), any());
+    }
+
+    @Test
+    @DisplayName("Strict conversational duration validation rejects unsupported durations and enforces 15/30/45/60 primary limits")
+    void testDurationValidationAndPrimaryDistribution() {
+        UUID userId = UUID.randomUUID();
+        com.talentprep.interview.config.InterviewPolicyProperties policy = new com.talentprep.interview.config.InterviewPolicyProperties();
+
+        assertThrows(IllegalArgumentException.class, () ->
+                policy.resolveAndValidateDuration(List.of(RoundType.TECHNICAL), 25));
+        assertThrows(IllegalArgumentException.class, () ->
+                policy.resolveAndValidateDuration(List.of(RoundType.TECHNICAL), 90));
+        assertEquals(45, policy.resolveAndValidateDuration(List.of(RoundType.TECHNICAL), null));
+        assertEquals(90, policy.resolveAndValidateDuration(List.of(RoundType.CODING), 90));
+
+        assertEquals(List.of(3), policy.distributePrimaryQuestions(List.of(RoundType.TECHNICAL), 15));
+        assertEquals(List.of(3, 3), policy.distributePrimaryQuestions(List.of(RoundType.BEHAVIORAL, RoundType.TECHNICAL), 30));
+        assertEquals(List.of(5, 4), policy.distributePrimaryQuestions(List.of(RoundType.BEHAVIORAL, RoundType.TECHNICAL), 45));
+        assertEquals(List.of(4, 4, 4), policy.distributePrimaryQuestions(
+                List.of(RoundType.BEHAVIORAL, RoundType.TECHNICAL, RoundType.SYSTEM_DESIGN), 60));
+        assertEquals(List.of(2), policy.distributePrimaryQuestions(List.of(RoundType.CODING), 45));
+        assertEquals(List.of(3), policy.distributePrimaryQuestions(List.of(RoundType.CODING), 90));
+    }
+
+    @Test
+    @DisplayName("Answering a follow-up question does not increment round completedQuestionCount")
+    void testFollowUpAnswerDoesNotIncrementPrimaryCount() {
+        UUID userId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        UUID followUpId = UUID.randomUUID();
+
+        CandidateContext context = CandidateContext.builder().candidateName("Sam").build();
+        Map<String, Object> map = objectMapper.convertValue(context, Map.class);
+        CandidateContextSnapshot snapshot = CandidateContextSnapshot.builder().contextData(map).build();
+
+        InterviewSession session = InterviewSession.builder()
+                .id(sessionId)
+                .userId(userId)
+                .status(InterviewStatus.IN_PROGRESS)
+                .durationMinutes(15)
+                .startedAt(java.time.LocalDateTime.now().minusMinutes(2))
+                .currentRoundIndex(0)
+                .snapshot(snapshot)
+                .build();
+
+        InterviewRound round = InterviewRound.builder()
+                .id(UUID.randomUUID())
+                .session(session)
+                .roundOrder(1)
+                .roundType(RoundType.TECHNICAL)
+                .targetQuestionCount(3)
+                .completedQuestionCount(1)
+                .build();
+
+        InterviewQuestion followUp = InterviewQuestion.builder()
+                .id(followUpId)
+                .round(round)
+                .questionText("Can you give a concrete example?")
+                .questionStatus(QuestionStatus.PENDING)
+                .isFollowUp(true)
+                .depth(1)
+                .build();
+
+        when(sessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        when(sessionRepository.findByIdForUpdate(sessionId)).thenReturn(Optional.of(session));
+        when(questionRepository.findByIdForUpdate(followUpId)).thenReturn(Optional.of(followUp));
+        when(roundRepository.findByIdForUpdate(round.getId())).thenReturn(Optional.of(round));
+        when(roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId)).thenReturn(List.of(round));
+        when(answerRepository.save(any())).thenAnswer(i -> {
+            InterviewAnswer a = i.getArgument(0);
+            a.setId(UUID.randomUUID());
+            return a;
+        });
+        when(taskRepository.save(any())).thenAnswer(i -> {
+            com.talentprep.interview.entity.AsyncInterviewTask t = i.getArgument(0);
+            t.setId(UUID.randomUUID());
+            return t;
+        });
+
+        SubmitAnswerRequest request = SubmitAnswerRequest.builder()
+                .questionId(followUpId)
+                .clientRequestId("req-followup-1")
+                .answerText("Here is an example from our payment pipeline.")
+                .timeTakenSeconds(15)
+                .build();
+
+        sessionService.submitAnswer(sessionId, request, userId);
+
+        assertEquals(1, round.getCompletedQuestionCount());
+    }
+
+    @Test
+    @DisplayName("startSession is idempotent for active session with unanswered Q1 and does not double-consume quota")
+    void testStartSessionIdempotentWhenAlreadyInProgress() {
+        UUID userId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        UUID roundId = UUID.randomUUID();
+        UUID q1Id = UUID.randomUUID();
+
+        InterviewSession session = InterviewSession.builder()
+                .id(sessionId)
+                .userId(userId)
+                .status(InterviewStatus.IN_PROGRESS)
+                .difficulty(DifficultyLevel.MEDIUM)
+                .mode(InterviewMode.VOICE)
+                .turnSequence(1)
+                .currentRoundIndex(0)
+                .build();
+
+        InterviewRound round = InterviewRound.builder()
+                .id(roundId)
+                .session(session)
+                .roundOrder(1)
+                .roundType(RoundType.TECHNICAL)
+                .status(RoundStatus.IN_PROGRESS)
+                .targetQuestionCount(3)
+                .completedQuestionCount(0)
+                .build();
+
+        InterviewQuestion q1 = InterviewQuestion.builder()
+                .id(q1Id)
+                .round(round)
+                .questionOrder(1)
+                .questionText("Tell me about a challenging architecture decision.")
+                .questionCategory("Architecture")
+                .difficulty("MEDIUM")
+                .isFollowUp(false)
+                .questionStatus(QuestionStatus.PENDING)
+                .build();
+
+        when(sessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        when(sessionRepository.findByIdForUpdate(sessionId)).thenReturn(Optional.of(session));
+        when(roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId)).thenReturn(List.of(round));
+        when(questionRepository.findAllByRoundIdOrderByQuestionOrderAsc(roundId)).thenReturn(List.of(q1));
+
+        InterviewQuestionResponse resp = sessionService.startSession(sessionId, userId);
+
+        assertEquals(q1Id, resp.getQuestionId());
+        verify(entitlementService, never()).consumeSessionQuota(any());
+        verify(interviewAgent, never()).askNextQuestion(any(), any(), any(), any(), anyInt(), anyInt());
+        verify(messagingTemplate).convertAndSendToUser(eq(userId.toString()), eq("/queue/interviews/events"),
+                argThat((com.talentprep.interview.websocket.dto.InterviewEvent e) -> "INTERVIEW_STARTED".equals(e.eventType())));
+    }
+
+    @Test
+    @DisplayName("getNextQuestion returns existing PENDING question without emitting events or advancing turnSequence")
+    void testGetNextQuestionReturnsExistingPendingReadOnly() {
+        UUID userId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        UUID roundId = UUID.randomUUID();
+        UUID q1Id = UUID.randomUUID();
+
+        InterviewSession session = InterviewSession.builder()
+                .id(sessionId)
+                .userId(userId)
+                .status(InterviewStatus.IN_PROGRESS)
+                .durationMinutes(15)
+                .startedAt(java.time.LocalDateTime.now().minusMinutes(1))
+                .turnSequence(1)
+                .currentRoundIndex(0)
+                .build();
+
+        InterviewRound round = InterviewRound.builder()
+                .id(roundId)
+                .session(session)
+                .roundOrder(1)
+                .roundType(RoundType.TECHNICAL)
+                .status(RoundStatus.IN_PROGRESS)
+                .targetQuestionCount(3)
+                .completedQuestionCount(0)
+                .build();
+
+        InterviewQuestion pending = InterviewQuestion.builder()
+                .id(q1Id)
+                .round(round)
+                .questionOrder(1)
+                .questionText("Pending question")
+                .questionStatus(QuestionStatus.PENDING)
+                .isFollowUp(false)
+                .build();
+
+        when(sessionRepository.findByIdForUpdate(sessionId)).thenReturn(Optional.of(session));
+        when(roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId)).thenReturn(List.of(round));
+        when(questionRepository.findAllByRoundIdOrderByQuestionOrderAsc(roundId)).thenReturn(List.of(pending));
+
+        InterviewQuestionResponse resp = sessionService.getNextQuestion(sessionId, userId);
+
+        assertEquals(q1Id, resp.getQuestionId());
+        assertEquals(1, session.getTurnSequence());
+        verifyNoInteractions(messagingTemplate);
+        verify(interviewAgent, never()).askNextQuestion(any(), any(), any(), any(), anyInt(), anyInt());
     }
 
     @Test
@@ -499,6 +701,7 @@ class InterviewSessionServiceTest {
                 .build();
 
         when(sessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        when(sessionRepository.findByIdForUpdate(sessionId)).thenReturn(Optional.of(session));
         when(roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId)).thenReturn(List.of(round));
         when(interviewAgent.askNextQuestion(any(), any(), any(), any(), anyInt(), anyInt())).thenReturn(
                 AgentQuestionResponse.builder()
@@ -559,6 +762,7 @@ class InterviewSessionServiceTest {
                 .build();
 
         when(sessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        when(sessionRepository.findByIdForUpdate(sessionId)).thenReturn(Optional.of(session));
         when(roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId)).thenReturn(List.of(round));
         when(questionRepository.findAllByRoundIdOrderByQuestionOrderAsc(round.getId())).thenReturn(List.of(question));
         when(answerRepository.save(any())).thenAnswer(i -> {

@@ -59,3 +59,33 @@ talentprep:
     memory-limit-mb: 256
   websocket:
     allowed-origins: ${INTERVIEW_WEBSOCKET_ALLOWED_ORIGINS:http://localhost:5173}
+  interview:
+    default-duration-minutes: 45
+    expiry-check-interval-ms: 5000
+    max-follow-up-depth: 1
+    max-follow-ups-per-primary: 1
+    min-remaining-seconds-for-follow-up: 180
+    min-remaining-seconds-for-next-question: 60
+    conversational-profiles:
+      15:
+        primary-questions: 3
+        max-follow-ups: 3
+        max-total-questions: 6
+      30:
+        primary-questions: 6
+        max-follow-ups: 6
+        max-total-questions: 12
+      45:
+        primary-questions: 9
+        max-follow-ups: 8
+        max-total-questions: 17
+      60:
+        primary-questions: 12
+        max-follow-ups: 10
+        max-total-questions: 22
+    coding-problems:
+      15: 1
+      30: 2
+      45: 2
+      60: 2
+      90: 3

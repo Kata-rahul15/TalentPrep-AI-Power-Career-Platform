@@ -20,6 +20,21 @@ public class AsyncInterviewTaskStateService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean markRunningIfRunnable(UUID taskId) {
+        if (taskId == null) return true;
+        AsyncInterviewTask task = repository.findByIdForUpdate(taskId).orElse(null);
+        if (task == null) return false;
+        if (isTerminal(task.getStatus())) {
+            return false;
+        }
+        task.setStartedAt(LocalDateTime.now());
+        task.setAttemptCount(task.getAttemptCount() == null ? 1 : task.getAttemptCount() + 1);
+        task.setStatus(TaskStatus.RUNNING);
+        repository.save(task);
+        return true;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markRunning(UUID taskId) {
         update(taskId, TaskStatus.RUNNING, null);
     }
@@ -36,14 +51,19 @@ public class AsyncInterviewTaskStateService {
 
     private void update(UUID taskId, TaskStatus status, Exception error) {
         if (taskId == null) return;
-        AsyncInterviewTask task = repository.findById(taskId).orElse(null);
+        AsyncInterviewTask task = repository.findByIdForUpdate(taskId)
+                .or(() -> repository.findById(taskId))
+                .orElse(null);
         if (task == null) return;
+        if (isTerminal(task.getStatus())) {
+            return;
+        }
 
         if (status == TaskStatus.RUNNING) {
             task.setStartedAt(LocalDateTime.now());
             task.setAttemptCount(task.getAttemptCount() == null ? 1 : task.getAttemptCount() + 1);
         }
-        if (status == TaskStatus.COMPLETED || status == TaskStatus.FAILED) {
+        if (isTerminal(status)) {
             task.setCompletedAt(LocalDateTime.now());
         }
         task.setStatus(status);
@@ -54,5 +74,9 @@ public class AsyncInterviewTaskStateService {
                     (message.length() > 500 ? message.substring(0, 500) : message));
         }
         repository.save(task);
+    }
+
+    private boolean isTerminal(TaskStatus status) {
+        return status == TaskStatus.COMPLETED || status == TaskStatus.FAILED || status == TaskStatus.TIMED_OUT;
     }
 }

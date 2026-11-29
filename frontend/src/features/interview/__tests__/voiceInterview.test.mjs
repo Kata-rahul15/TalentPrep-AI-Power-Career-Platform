@@ -186,9 +186,9 @@ test('Test 2 – Real-time transcription: Interim streaming and final preservati
   let interimTranscript = ''
 
   // Register all required listeners
-  recognition.onstart = () => {}
-  recognition.onspeechstart = () => {}
-  recognition.onspeechend = () => {}
+  recognition.onstart = () => { }
+  recognition.onspeechstart = () => { }
+  recognition.onspeechend = () => { }
   recognition.onresult = (event) => {
     let sessionFinal = ''
     let sessionInterim = ''
@@ -593,37 +593,66 @@ test('Test 10 – STT Deduplication: Multi-sentence accumulation across recognit
   )
 })
 
-test('Test 11 – TTS Deduplication & Completion Callback Invocation', () => {
-  let callbackInvoked = false
-  const spokenUtteranceIds = new Set()
+test('Test 11 – TTS Duplicate Suppression, Watchdog Timeout, and Cancellation Safety', () => {
+  const completedIds = new Set()
+  const cancelledIds = new Set()
+  const failedIds = new Set()
+  let micOpenedCount = 0
+  let timeoutReported = false
 
-  const speak = (text, utteranceId, onEnd) => {
-    if (spokenUtteranceIds.has(utteranceId)) {
-      // If utterance was already spoken, do not repeat it, but invoke onEnd so downstream orchestration does not hang!
-      if (onEnd) onEnd()
+  const speak = (utteranceId, outcome, callbacks = {}) => {
+    if (completedIds.has(utteranceId)) {
+      // Duplicate IDs do NOT replay and do NOT fire onEnd synchronously
       return
     }
-    spokenUtteranceIds.add(utteranceId)
-    // Simulate speech finish
-    if (onEnd) onEnd()
+    if (outcome === 'end') {
+      completedIds.add(utteranceId)
+      callbacks.onEnd?.()
+    } else if (outcome === 'error') {
+      failedIds.add(utteranceId)
+      callbacks.onError?.()
+    } else if (outcome === 'timeout') {
+      failedIds.add(utteranceId)
+      callbacks.onTimeout?.()
+    } else if (outcome === 'cancel') {
+      cancelledIds.add(utteranceId)
+      // cancel suppresses onEnd, onError, and onTimeout
+    }
   }
 
-  // First speech
-  speak('First utterance', 'id-1', () => {
-    callbackInvoked = true
+  speak('q-1', 'end', {
+    onEnd: () => { micOpenedCount += 1 },
   })
-  assert.equal(callbackInvoked, true)
+  assert.equal(micOpenedCount, 1, 'Genuine onend must open microphone once')
 
-  // Duplicate speech with same ID
-  let duplicateCallbackInvoked = false
-  speak('First utterance', 'id-1', () => {
-    duplicateCallbackInvoked = true
+  // Duplicate speak with same ID must not trigger a second onEnd
+  speak('q-1', 'end', {
+    onEnd: () => { micOpenedCount += 1 },
   })
-  assert.equal(
-    duplicateCallbackInvoked,
-    true,
-    'Callback MUST be invoked even if utterance is deduplicated, preventing pipeline stall'
-  )
+  assert.equal(micOpenedCount, 1, 'Duplicate utterance ID must suppress duplicate onEnd')
+
+  // Watchdog timeout must NEVER open the microphone
+  speak('q-2', 'timeout', {
+    onEnd: () => { micOpenedCount += 1 },
+    onTimeout: () => { timeoutReported = true },
+  })
+  assert.equal(timeoutReported, true, 'Watchdog timeout must report explicit timeout outcome')
+  assert.equal(micOpenedCount, 1, 'Watchdog timeout must NOT open microphone')
+
+  // Cancellation must suppress callbacks
+  speak('q-3', 'cancel', {
+    onEnd: () => { micOpenedCount += 1 },
+    onTimeout: () => { timeoutReported = false },
+  })
+  assert.equal(cancelledIds.has('q-3'), true)
+  assert.equal(micOpenedCount, 1)
+
+  // markSpoken prevents transcript-hydrated IDs from re-speaking
+  completedIds.add('hist-q-0')
+  speak('hist-q-0', 'end', {
+    onEnd: () => { micOpenedCount += 1 },
+  })
+  assert.equal(micOpenedCount, 1)
 })
 
 test('Test 12 – TTS Natural Voice Selection Fallback Chain', () => {

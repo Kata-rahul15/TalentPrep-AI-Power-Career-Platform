@@ -2,23 +2,27 @@ package com.talentprep.interview.agent;
 
 import com.talentprep.interview.agent.dto.ConversationTurn;
 import com.talentprep.interview.agent.dto.FollowUpDecisionResponse;
+import com.talentprep.interview.config.InterviewPolicyProperties;
 import com.talentprep.interview.context.dto.CandidateContext;
 import com.talentprep.interview.entity.InterviewQuestion;
 import com.talentprep.interview.entity.InterviewRound;
+import com.talentprep.interview.entity.InterviewSession;
 import com.talentprep.interview.entity.enums.DifficultyLevel;
+import com.talentprep.interview.entity.enums.InterviewStatus;
 import com.talentprep.interview.entity.enums.QuestionStatus;
-import com.talentprep.interview.session.AsyncInterviewTaskStateService;
+import com.talentprep.interview.entity.enums.RoundType;
 import com.talentprep.interview.repository.InterviewQuestionRepository;
-import com.talentprep.interview.repository.InterviewRoundRepository;
+import com.talentprep.interview.repository.InterviewSessionRepository;
+import com.talentprep.interview.session.AsyncInterviewTaskStateService;
 import com.talentprep.interview.session.QuestionFlowCoordinator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -29,25 +33,51 @@ public class FollowUpDecisionWorker {
 
     private final FollowUpGenerationService followUpService;
     private final InterviewQuestionRepository questionRepository;
+    private final InterviewSessionRepository sessionRepository;
     private final AsyncInterviewTaskStateService taskStateService;
     private final QuestionFlowCoordinator coordinator;
-    private final InterviewRoundRepository roundRepository;
+    private final InterviewPolicyProperties policyProperties;
+    private final TransactionTemplate transactionTemplate;
 
     public FollowUpDecisionWorker(
             FollowUpGenerationService followUpService,
             InterviewQuestionRepository questionRepository,
+            InterviewSessionRepository sessionRepository,
             AsyncInterviewTaskStateService taskStateService,
             QuestionFlowCoordinator coordinator,
-            InterviewRoundRepository roundRepository) {
+            InterviewPolicyProperties policyProperties,
+            PlatformTransactionManager transactionManager) {
         this.followUpService = followUpService;
         this.questionRepository = questionRepository;
+        this.sessionRepository = sessionRepository;
         this.taskStateService = taskStateService;
         this.coordinator = coordinator;
-        this.roundRepository = roundRepository;
+        this.policyProperties = policyProperties != null ? policyProperties : new InterviewPolicyProperties();
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
+    private record FollowUpWorkContext(
+            UUID sessionId,
+            UUID roundId,
+            UUID rootId,
+            RoundType roundType,
+            String questionText,
+            String questionCategory,
+            String difficulty,
+            String expectedAnswer,
+            int depth,
+            int followUpCountForParent,
+            long liveRemainingSeconds,
+            int sessionFollowUpsUsed,
+            int maxSessionFollowUps,
+            int sessionDeliveredQuestions,
+            int maxSessionTotalQuestions,
+            boolean sessionInactiveOrExpired,
+            UUID existingFollowUpId,
+            QuestionStatus existingFollowUpStatus
+    ) {}
+
     @Async("followUpExecutor")
-    @Transactional
     public void processFollowUpAsync(
             UUID taskId,
             UUID answerId,
@@ -58,89 +88,120 @@ public class FollowUpDecisionWorker {
             long remainingSeconds,
             DifficultyLevel difficulty) {
 
+        UUID sessionId = null;
+        UUID rootId = null;
         try {
-            taskStateService.markRunning(taskId);
-
-            InterviewQuestion current = questionRepository.findById(questionId)
-                    .orElseThrow(() -> new IllegalArgumentException("Question not found: " + questionId));
-            InterviewRound round = current.getRound();
-            UUID rootId = current.getParentQuestionId() != null
-                    ? current.getParentQuestionId() : current.getId();
-            InterviewQuestion root = questionRepository.findById(rootId)
-                    .orElseThrow(() -> new IllegalArgumentException("Root question not found: " + rootId));
-            // A retried durable task must not create a second follow-up for the same answer.
-            InterviewQuestion alreadyGenerated = questionRepository.findByTriggeringAnswerId(answerId).orElse(null);
-            if (alreadyGenerated != null) {
-                if (alreadyGenerated.getQuestionStatus() == QuestionStatus.READY) {
-                    UUID existingFollowUpId = alreadyGenerated.getId();
-                    afterCommit(() -> coordinator.deliverFollowUp(existingFollowUpId));
-                }
-                afterCommit(() -> taskStateService.markCompleted(taskId));
+            if (!taskStateService.markRunningIfRunnable(taskId)) {
+                log.info("Skipping follow-up task {} because it is already terminal", taskId);
                 return;
             }
 
-            int depth = current.getDepth() == null ? 0 : current.getDepth();
-            int followUpCount = questionRepository.countByParentQuestionId(rootId);
-            String expectedAnswer = null;
-            if (current.getAnswer() != null && current.getAnswer().getEvaluation() != null) {
-                expectedAnswer = current.getAnswer().getEvaluation().getSuggestedIdealAnswer();
+            // Phase 1: Short unlocked snapshot read before LLM call
+            FollowUpWorkContext ctx = transactionTemplate.execute(status -> {
+                InterviewQuestion current = questionRepository.findById(questionId)
+                        .orElseThrow(() -> new IllegalArgumentException("Question not found: " + questionId));
+                InterviewRound round = current.getRound();
+                InterviewSession session = sessionRepository.findById(round.getSession().getId())
+                        .orElseThrow(() -> new IllegalArgumentException("Session not found for question: " + questionId));
+
+                UUID resolvedRootId = current.getParentQuestionId() != null
+                        ? current.getParentQuestionId() : current.getId();
+
+                InterviewQuestion alreadyGenerated = questionRepository.findByTriggeringAnswerId(answerId).orElse(null);
+                LocalDateTime now = LocalDateTime.now();
+                boolean inactive = session.getStatus() != InterviewStatus.IN_PROGRESS
+                        || session.isTimeExpired(now);
+
+                int followUpCountForParent = questionRepository.countByParentQuestionId(resolvedRootId);
+                int sessionFollowUps = (int) questionRepository.countAllFollowUpsBySessionId(session.getId());
+                int sessionDelivered = (int) questionRepository.countDeliveredBySessionId(session.getId());
+
+                InterviewPolicyProperties.DurationProfile profile = session.getDurationMinutes() != null
+                        ? policyProperties.getConversationalProfiles().get(session.getDurationMinutes())
+                        : null;
+                int maxFollowUps = profile != null ? profile.getMaxFollowUps() : Integer.MAX_VALUE;
+                int maxTotal = profile != null ? profile.getMaxTotalQuestions() : Integer.MAX_VALUE;
+
+                String expected = null;
+                if (current.getAnswer() != null && current.getAnswer().getEvaluation() != null) {
+                    expected = current.getAnswer().getEvaluation().getSuggestedIdealAnswer();
+                }
+
+                return new FollowUpWorkContext(
+                        session.getId(),
+                        round.getId(),
+                        resolvedRootId,
+                        round.getRoundType(),
+                        current.getQuestionText(),
+                        current.getQuestionCategory(),
+                        current.getDifficulty(),
+                        expected,
+                        current.getDepth() == null ? 0 : current.getDepth(),
+                        followUpCountForParent,
+                        session.computeRemainingSeconds(now),
+                        sessionFollowUps,
+                        maxFollowUps,
+                        sessionDelivered,
+                        maxTotal,
+                        inactive,
+                        alreadyGenerated != null ? alreadyGenerated.getId() : null,
+                        alreadyGenerated != null ? alreadyGenerated.getQuestionStatus() : null
+                );
+            });
+
+            if (ctx == null) return;
+            sessionId = ctx.sessionId();
+            rootId = ctx.rootId();
+
+            if (ctx.existingFollowUpId() != null) {
+                if (ctx.existingFollowUpStatus() == QuestionStatus.READY) {
+                    coordinator.deliverFollowUp(ctx.existingFollowUpId());
+                }
+                taskStateService.markCompleted(taskId);
+                return;
             }
 
+            if (ctx.sessionInactiveOrExpired()) {
+                coordinator.resolveMoveOn(taskId, sessionId, rootId);
+                return;
+            }
+
+            // Phase 2: Call Spring AI (or fast-path policy check) with ZERO DB locks held
             FollowUpDecisionResponse decision = followUpService.decideFollowUp(
-                    round.getRoundType(), current.getQuestionText(), answerText, expectedAnswer, context, history,
-                    depth, followUpCount, remainingSeconds, difficulty);
+                    ctx.roundType(), ctx.questionText(), answerText, ctx.expectedAnswer(),
+                    context, history, ctx.depth(), ctx.followUpCountForParent(),
+                    ctx.liveRemainingSeconds(), difficulty,
+                    ctx.sessionFollowUpsUsed(), ctx.maxSessionFollowUps(),
+                    ctx.sessionDeliveredQuestions(), ctx.maxSessionTotalQuestions());
 
             String selected = decision == null || decision.getDecision() == null
                     ? "MOVE_ON" : decision.getDecision().trim().toUpperCase();
             if ("CLARIFY".equals(selected)) selected = "ASK_FOLLOW_UP";
 
+            // Phase 3: Short locked persistence + completion/delivery
             if ("ASK_FOLLOW_UP".equals(selected)
-                    && followUpCount < 2
-                    && depth < 2
                     && decision.getQuestion() != null
                     && !decision.getQuestion().isBlank()) {
-
-                InterviewRound lockedRound = roundRepository.findByIdForUpdate(round.getId()).orElse(round);
-                int nextOrder = questionRepository.findAllByRoundIdOrderByQuestionOrderAsc(round.getId()).size() + 1;
-                InterviewQuestion followUp = InterviewQuestion.builder()
-                        .round(lockedRound)
-                        .parentQuestionId(rootId)
-                        .triggeringAnswerId(answerId)
-                        .depth(depth + 1)
-                        .topic(decision.getTopic())
-                        .questionOrder(nextOrder)
-                        .questionText(decision.getQuestion())
-                        .questionCategory(current.getQuestionCategory())
-                        .difficulty(current.getDifficulty())
-                        .isFollowUp(true)
-                        .questionStatus(QuestionStatus.READY)
-                        .build();
-                followUp = questionRepository.saveAndFlush(followUp);
-                root.setFollowUpDecision("ASK_FOLLOW_UP");
-                questionRepository.saveAndFlush(root);
-                UUID savedFollowUpId = followUp.getId();
-                afterCommit(() -> coordinator.deliverFollowUp(savedFollowUpId));
-                log.info("Persisted follow-up {} for root {}", savedFollowUpId, rootId);
+                coordinator.persistAndDeliverFollowUp(
+                        taskId, sessionId, ctx.roundId(), rootId, answerId,
+                        ctx.questionCategory(), ctx.difficulty(), ctx.depth() + 1,
+                        decision.getTopic(), decision.getQuestion());
             } else {
-                // Any invalid/unsupported decision moves on. Deliver after this transaction commits.
-                root.setFollowUpDecision("MOVE_ON");
-                questionRepository.saveAndFlush(root);
-                afterCommit(() -> coordinator.resolveRootDecision(rootId, "MOVE_ON"));
-                log.info("Follow-up decision resolved to MOVE_ON for root {}", rootId);
+                coordinator.resolveMoveOn(taskId, sessionId, rootId);
             }
-
-            afterCommit(() -> taskStateService.markCompleted(taskId));
         } catch (Exception ex) {
             log.error("Follow-up decision worker failed for task {} / question {}", taskId, questionId, ex);
             taskStateService.markFailed(taskId, ex);
-            // A failed follow-up branch must never strand the candidate. The prepared-question
-            // worker may still be running; the coordinator will deliver it when it commits.
             try {
-                InterviewQuestion current = questionRepository.findById(questionId).orElse(null);
-                if (current != null) {
-                    UUID rootId = current.getParentQuestionId() != null
-                            ? current.getParentQuestionId() : current.getId();
-                    coordinator.resolveRootDecision(rootId, "MOVE_ON");
+                if (sessionId != null && rootId != null) {
+                    coordinator.resolveMoveOn(null, sessionId, rootId);
+                } else {
+                    InterviewQuestion current = questionRepository.findById(questionId).orElse(null);
+                    if (current != null) {
+                        UUID resolvedRootId = current.getParentQuestionId() != null
+                                ? current.getParentQuestionId() : current.getId();
+                        coordinator.resolveRootDecision(resolvedRootId, "MOVE_ON");
+                    }
                 }
             } catch (Exception recoveryEx) {
                 log.error("Unable to recover interview flow after follow-up failure for {}", questionId, recoveryEx);
@@ -148,18 +209,4 @@ public class FollowUpDecisionWorker {
             }
         }
     }
-
-    private void afterCommit(Runnable action) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    action.run();
-                }
-            });
-        } else {
-            action.run();
-        }
-    }
-
 }

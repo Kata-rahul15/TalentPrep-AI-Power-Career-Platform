@@ -3,12 +3,14 @@ package com.talentprep.interview.agent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.talentprep.interview.agent.dto.ConversationTurn;
 import com.talentprep.interview.agent.dto.FollowUpDecisionResponse;
+import com.talentprep.interview.config.InterviewPolicyProperties;
 import com.talentprep.interview.context.dto.CandidateContext;
 import com.talentprep.interview.entity.enums.DifficultyLevel;
 import com.talentprep.interview.entity.enums.RoundType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -24,16 +26,22 @@ public class FollowUpGenerationService {
 
     private static final Logger log = LoggerFactory.getLogger(FollowUpGenerationService.class);
 
-    private static final int MAX_FOLLOW_UP_DEPTH = 2;
-    private static final int MAX_FOLLOW_UPS_PER_BASE = 2;
-    private static final long MIN_REMAINING_SECONDS = 180; // 3 minutes
-
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper;
+    private final InterviewPolicyProperties policyProperties;
 
     public FollowUpGenerationService(ChatClient chatClient, ObjectMapper objectMapper) {
+        this(chatClient, objectMapper, new InterviewPolicyProperties());
+    }
+
+    @Autowired
+    public FollowUpGenerationService(
+            ChatClient chatClient,
+            ObjectMapper objectMapper,
+            InterviewPolicyProperties policyProperties) {
         this.chatClient = chatClient;
         this.objectMapper = objectMapper;
+        this.policyProperties = policyProperties != null ? policyProperties : new InterviewPolicyProperties();
     }
 
     /**
@@ -50,6 +58,27 @@ public class FollowUpGenerationService {
             int followUpCountForParent,
             long remainingSeconds,
             DifficultyLevel difficulty) {
+        return decideFollowUp(
+                roundType, questionText, candidateAnswer, expectedAnswer,
+                context, history, currentDepth, followUpCountForParent,
+                remainingSeconds, difficulty, 0, Integer.MAX_VALUE, 0, Integer.MAX_VALUE);
+    }
+
+    public FollowUpDecisionResponse decideFollowUp(
+            RoundType roundType,
+            String questionText,
+            String candidateAnswer,
+            String expectedAnswer,
+            CandidateContext context,
+            List<ConversationTurn> history,
+            int currentDepth,
+            int followUpCountForParent,
+            long remainingSeconds,
+            DifficultyLevel difficulty,
+            int sessionFollowUpsUsed,
+            int maxSessionFollowUps,
+            int sessionDeliveredQuestions,
+            int maxSessionTotalQuestions) {
 
         // Policy Check 1: Coding rounds use code submission workspace, not conversational follow-up
         if (roundType == RoundType.CODING) {
@@ -57,20 +86,30 @@ public class FollowUpGenerationService {
             return moveOn("Coding round questions advance deterministically.");
         }
 
-        // Policy Check 2: Depth limit
-        if (currentDepth >= MAX_FOLLOW_UP_DEPTH) {
+        // Policy Check 2: Depth limit (maxFollowUpDepth = 1 -> primary depth 0 can ask 1 follow-up; no recursive follow-ups)
+        if (currentDepth >= policyProperties.getMaxFollowUpDepth()) {
             log.info("Follow-up policy depth limit reached: depth={}", currentDepth);
             return moveOn("Maximum follow-up depth reached.");
         }
 
-        // Policy Check 3: Count limit for base question
-        if (followUpCountForParent >= MAX_FOLLOW_UPS_PER_BASE) {
+        // Policy Check 3: Per-primary count limit
+        if (followUpCountForParent >= policyProperties.getMaxFollowUpsPerPrimary()) {
             log.info("Follow-up policy count limit reached for base question: count={}", followUpCountForParent);
             return moveOn("Maximum follow-up count reached for root question.");
         }
 
-        // Policy Check 4: Remaining time limit
-        if (remainingSeconds > 0 && remainingSeconds < MIN_REMAINING_SECONDS) {
+        // Policy Check 4: Session-wide follow-up and total question budgets
+        if (sessionFollowUpsUsed >= maxSessionFollowUps) {
+            log.info("Session-wide follow-up budget reached: used={}/{}", sessionFollowUpsUsed, maxSessionFollowUps);
+            return moveOn("Session follow-up budget reached.");
+        }
+        if (sessionDeliveredQuestions >= maxSessionTotalQuestions) {
+            log.info("Session-wide total question budget reached: delivered={}/{}", sessionDeliveredQuestions, maxSessionTotalQuestions);
+            return moveOn("Session total question budget reached.");
+        }
+
+        // Policy Check 5: Remaining time limit
+        if (remainingSeconds < policyProperties.getMinRemainingSecondsForFollowUp()) {
             log.info("Insufficient interview duration remaining for follow-up: {}s remaining", remainingSeconds);
             return moveOn("Session duration nearing completion.");
         }

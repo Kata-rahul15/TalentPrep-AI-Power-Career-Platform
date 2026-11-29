@@ -168,12 +168,6 @@ export default function InterviewConversation({
                       {msg.topic}
                     </span>
                   )}
-
-                  {isAI && msg.isFollowUp && (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                      Follow-up {msg.depth ? `(depth ${msg.depth})` : ''}
-                    </span>
-                  )}
                 </div>
 
                 <div className="flex items-center gap-1 font-mono text-[10px] tabular-nums opacity-80">

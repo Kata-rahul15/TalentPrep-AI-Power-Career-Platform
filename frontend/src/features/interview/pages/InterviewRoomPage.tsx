@@ -108,9 +108,10 @@ function InnerInterviewRoom() {
     return 'INITIALIZING'
   })
   const startupStageRef = useRef<StartupStage>(startupStage)
-  useEffect(() => {
-    startupStageRef.current = startupStage
-  }, [startupStage])
+  const transitionStartupStage = useCallback((nextStage: StartupStage) => {
+    startupStageRef.current = nextStage
+    setStartupStage(nextStage)
+  }, [])
 
   const stagedQuestionRef = useRef<InterviewQuestionResponse | null>(null)
   const [, setStagedQuestion] = useState<InterviewQuestionResponse | null>(null)
@@ -118,6 +119,7 @@ function InnerInterviewRoom() {
   useEffect(() => {
     activeQuestionRef.current = activeQuestion
   }, [activeQuestion])
+  const activatedTurnRef = useRef<{ questionId: string; turnSequence?: number } | null>(null)
 
   // System design whiteboard drawer state
   const [isWhiteboardOpen, setIsWhiteboardOpen] = useState(false)
@@ -136,15 +138,20 @@ function InnerInterviewRoom() {
   const [isInterviewerThinking, setIsInterviewerThinking] = useState(false)
 
   const hasHydratedRef = useRef(false)
-  const startedFromDeviceSetupRef = useRef(false)
+  const [hasStartedFromSetup, setHasStartedFromSetup] = useState(false)
+  const hasStartedFromSetupRef = useRef(false)
   const greetingSpokenRef = useRef(false)
   const lastSpokenQuestionIdRef = useRef<string | null>(null)
   const clientRequestIdRef = useRef<string | null>(null)
 
-  // Initial active question hydration over REST (when landing on IN_PROGRESS directly)
+  // Initial active question hydration over REST only when landing directly on an active session
   const { data: fetchedQuestion, isLoading: isLoadingQuestion } = useInterviewQuestion(
     sessionId,
-    session?.status === 'IN_PROGRESS' && !activeQuestion && !lastEvaluation
+    hasJoinedRoom &&
+      !hasStartedFromSetup &&
+      session?.status === 'IN_PROGRESS' &&
+      !activeQuestion &&
+      !lastEvaluation
   )
 
   const runCodeMutation = useRunCode(sessionId!)
@@ -167,11 +174,13 @@ function InnerInterviewRoom() {
     setTranscript,
   } = useSpeechRecognition('en-IN')
 
-  // Sync finalized transcript into input text seamlessly
+  // Sync finalized transcript into input text cleanly
   useEffect(() => {
-    if (finalTranscript) {
+    if (!finalTranscript) return
+    const frameId = window.requestAnimationFrame(() => {
       setInputText(finalTranscript)
-    }
+    })
+    return () => window.cancelAnimationFrame(frameId)
   }, [finalTranscript])
 
   // ── Speech Synthesis (Interviewer TTS) ──
@@ -193,6 +202,7 @@ function InnerInterviewRoom() {
     speak,
     cancel: cancelSpeech,
     unlockAudio,
+    markSpoken,
     isSpeaking: isInterviewerSpeaking,
   } = useSpeechSynthesis(handleTtsEnd, handleTtsStart)
 
@@ -200,6 +210,32 @@ function InnerInterviewRoom() {
   useEffect(() => {
     cancelSpeechRef.current = cancelSpeech
   }, [cancelSpeech])
+
+  const stopHardwareAndSpeechTracks = useCallback(() => {
+    cancelSpeechRef.current?.()
+    stopListeningRef.current?.()
+    const tracksToStop = new Set<MediaStreamTrack>([
+      ...activeVideoTracksRef.current,
+      ...(mediaStreamRef.current?.getTracks() || []),
+    ])
+    tracksToStop.forEach((track) => {
+      try {
+        track.enabled = false
+        track.stop()
+      } catch {
+        // Ignore stopped track error
+      }
+    })
+    activeVideoTracksRef.current.clear()
+    mediaStreamRef.current = null
+  }, [])
+
+  const cleanupMediaAndSpeech = useCallback(() => {
+    stopHardwareAndSpeechTracks()
+    setMediaStream(null)
+    setIsCameraEnabled(false)
+    setIsMicEnabled(false)
+  }, [stopHardwareAndSpeechTracks])
 
   // ── Camera Toggle & Full Hardware Resource Management ──
   const handleToggleCamera = useCallback(async () => {
@@ -232,7 +268,12 @@ function InnerInterviewRoom() {
       try {
         // Stop any dangling video tracks first
         activeVideoTracksRef.current.forEach((t) => {
-          try { t.enabled = false; t.stop() } catch {}
+          try {
+            t.enabled = false
+            t.stop()
+          } catch {
+            // Ignore track stop error
+          }
         })
         activeVideoTracksRef.current.clear()
 
@@ -245,10 +286,20 @@ function InnerInterviewRoom() {
         }
         // Stop extra tracks
         freshStream.getVideoTracks().slice(1).forEach((t) => {
-          try { t.enabled = false; t.stop() } catch {}
+          try {
+            t.enabled = false
+            t.stop()
+          } catch {
+            // Ignore extra video track stop error
+          }
         })
         freshStream.getAudioTracks().forEach((t) => {
-          try { t.enabled = false; t.stop() } catch {}
+          try {
+            t.enabled = false
+            t.stop()
+          } catch {
+            // Ignore extra audio track stop error
+          }
         })
 
         if (newVideoTrack) {
@@ -300,92 +351,135 @@ function InnerInterviewRoom() {
   ])
 
   // ── Step 4 & 5: Activate and Speak Question ──
-  const activateQuestion = useCallback((q: InterviewQuestionResponse) => {
-    stagedQuestionRef.current = null
-    setStagedQuestion(null)
-    setIsInterviewerThinking(false)
-    setActiveQuestion(q)
-    resetQuestionTimer()
+  const activateQuestion = useCallback(
+    (q: InterviewQuestionResponse, eventTurnSequence?: number) => {
+      if (
+        activatedTurnRef.current?.questionId === q.questionId &&
+        activeQuestionRef.current?.questionId === q.questionId &&
+        (eventTurnSequence === undefined ||
+          activatedTurnRef.current?.turnSequence === eventTurnSequence)
+      ) {
+        return
+      }
+      activatedTurnRef.current = { questionId: q.questionId, turnSequence: eventTurnSequence }
 
-    // Append AI question message to conversation if not already present
-    setMessages((prev) => {
-      if (prev.some((m) => m.questionId === q.questionId)) return prev
-      return [
-        ...prev,
-        {
-          id: `q-${q.questionId}`,
-          sender: 'ai',
-          text: q.questionText,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          kind: 'question',
-          questionId: q.questionId,
-          questionOrder: q.questionOrder,
-          topic: q.topic || q.questionCategory,
-          roundType: q.roundType,
-          isFollowUp: q.isFollowUp,
-          depth: q.depth,
-        },
-      ]
-    })
+      stagedQuestionRef.current = null
+      setStagedQuestion(null)
+      setIsInterviewerThinking(false)
+      setActiveQuestion(q)
+      resetQuestionTimer()
 
-    if (q.roundType !== 'CODING' && !isAudioMuted) {
-      lastSpokenQuestionIdRef.current = q.questionId
-      speak(q.questionText, q.questionId, false, () => {
-        // Only after question playback finishes, activate candidate listening!
-        setStartupStage('LISTENING')
-        if (isMicEnabled && isSttSupported && !isEvaluating) {
+      // Append AI question message to conversation if not already present
+      setMessages((prev) => {
+        if (prev.some((m) => m.questionId === q.questionId)) return prev
+        return [
+          ...prev,
+          {
+            id: `q-${q.questionId}`,
+            sender: 'ai',
+            text: q.questionText,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            kind: 'question',
+            questionId: q.questionId,
+            questionOrder: q.questionOrder,
+            topic: q.topic || q.questionCategory,
+            roundType: q.roundType,
+            isFollowUp: q.isFollowUp,
+            depth: q.depth,
+          },
+        ]
+      })
+
+      if (q.roundType !== 'CODING' && !isAudioMuted) {
+        lastSpokenQuestionIdRef.current = q.questionId
+        speak(q.questionText, q.questionId, {
+          onEnd: () => {
+            // Open microphone automatically ONLY after genuine speech completion
+            transitionStartupStage('LISTENING')
+            if (isMicEnabled && isSttSupported && !isEvaluating) {
+              void startListening()
+            }
+            transitionStartupStage('INTERVIEW_ACTIVE')
+          },
+          onError: () => {
+            transitionStartupStage('INTERVIEW_ACTIVE')
+          },
+          onTimeout: () => {
+            setErrorMessage(
+              'Voice playback stalled. You can read the question and use the mic or type when ready.'
+            )
+            transitionStartupStage('INTERVIEW_ACTIVE')
+          },
+        })
+      } else {
+        transitionStartupStage('LISTENING')
+        if (q.roundType !== 'CODING' && isMicEnabled && isSttSupported && !isEvaluating) {
           void startListening()
         }
-        setStartupStage('INTERVIEW_ACTIVE')
-      })
-    } else {
-      setStartupStage('LISTENING')
-      if (isMicEnabled && isSttSupported && !isEvaluating) {
-        void startListening()
+        transitionStartupStage('INTERVIEW_ACTIVE')
       }
-      setStartupStage('INTERVIEW_ACTIVE')
-    }
-  }, [isAudioMuted, speak, setActiveQuestion, resetQuestionTimer, isMicEnabled, isSttSupported, isEvaluating, startListening])
+    },
+    [
+      isAudioMuted,
+      speak,
+      setActiveQuestion,
+      resetQuestionTimer,
+      isMicEnabled,
+      isSttSupported,
+      isEvaluating,
+      startListening,
+      transitionStartupStage,
+    ]
+  )
 
   // ── Step 2: Natural Transition after Greeting ──
   const handleTransitionFinished = useCallback(() => {
-    setStartupStage('FIRST_QUESTION')
+    transitionStartupStage('FIRST_QUESTION')
     const staged = stagedQuestionRef.current
     if (staged) {
       activateQuestion(staged)
     } else {
       setIsInterviewerThinking(true)
     }
-  }, [activateQuestion])
+  }, [activateQuestion, transitionStartupStage])
 
   const handleGreetingFinished = useCallback(() => {
-    setStartupStage('TRANSITION')
+    transitionStartupStage('TRANSITION')
     const transitionText = "Alright, let's get started with your interview."
     const transitionId = `transition-${sessionId}`
 
     if (!isAudioMuted) {
-      speak(transitionText, transitionId, false, () => {
-        handleTransitionFinished()
+      speak(transitionText, transitionId, {
+        onEnd: handleTransitionFinished,
+        onError: handleTransitionFinished,
+        onTimeout: handleTransitionFinished,
       })
     } else {
       handleTransitionFinished()
     }
-  }, [sessionId, isAudioMuted, speak, handleTransitionFinished])
+  }, [sessionId, isAudioMuted, speak, handleTransitionFinished, transitionStartupStage])
 
   // Incoming question router (handles both WebSocket and REST hydration without race conditions)
-  const handleIncomingQuestion = useCallback((q: InterviewQuestionResponse) => {
-    const currentStage = startupStageRef.current
-    if (currentStage === 'FIRST_QUESTION') {
-      activateQuestion(q)
-    } else if (currentStage === 'GREETING' || currentStage === 'TRANSITION' || currentStage === 'INITIALIZING') {
-      // Hold question in staging until greeting and transition speech conclude!
-      stagedQuestionRef.current = q
-      setStagedQuestion(q)
-    } else {
-      // Normal INTERVIEW_ACTIVE: turn 2, 3, follow-ups
-      activateQuestion(q)
-    }
-  }, [activateQuestion])
+  const handleIncomingQuestion = useCallback(
+    (q: InterviewQuestionResponse, eventTurnSequence?: number) => {
+      const currentStage = startupStageRef.current
+      if (currentStage === 'FIRST_QUESTION') {
+        activateQuestion(q, eventTurnSequence)
+      } else if (
+        currentStage === 'GREETING' ||
+        currentStage === 'TRANSITION' ||
+        currentStage === 'INITIALIZING'
+      ) {
+        // Hold question in staging until greeting and transition speech conclude!
+        stagedQuestionRef.current = q
+        setStagedQuestion(q)
+      } else {
+        // Normal INTERVIEW_ACTIVE: turn 2, 3, follow-ups
+        activateQuestion(q, eventTurnSequence)
+      }
+    },
+    [activateQuestion]
+  )
 
   // Sync REST-hydrated question to context without bypassing greeting
   useEffect(() => {
@@ -394,19 +488,20 @@ function InnerInterviewRoom() {
     }
   }, [fetchedQuestion, handleIncomingQuestion])
 
-  // Redirect if session is completed and no pending evaluation modal
+  // Redirect if session is completed and no pending coding evaluation modal
   useEffect(() => {
     if (
       (session?.status === 'COMPLETED' || session?.status === 'REPORT_GENERATED') &&
       !lastEvaluation
     ) {
+      stopHardwareAndSpeechTracks()
       sessionStorage.removeItem('talentprep_active_session_id')
       if (sessionId) {
         sessionStorage.removeItem(`tp_room_joined_${sessionId}`)
       }
       navigate(`/interview/${sessionId}/report`, { replace: true })
     }
-  }, [session?.status, sessionId, navigate, lastEvaluation])
+  }, [session?.status, sessionId, navigate, lastEvaluation, stopHardwareAndSpeechTracks])
 
   // ── 1. Hydrate Prior Transcript History on Mount (for page reload or resume) ──
   useEffect(() => {
@@ -417,14 +512,20 @@ function InnerInterviewRoom() {
       .getTranscript(sessionId)
       .then((transcriptData) => {
         const transcriptItems = transcriptData.items || transcriptData.turns || []
-        if (transcriptItems.length > 0) {
-          // If previous turns exist, skip startup greeting sequence directly to active
-          setStartupStage('INTERVIEW_ACTIVE')
+        // Exclude unanswered PENDING/READY items so the active question goes through activateQuestion cleanly
+        const completedItems = transcriptItems.filter(
+          (item) => item.status !== 'PENDING' && item.status !== 'READY'
+        )
+        if (completedItems.length > 0) {
+          if (!hasStartedFromSetupRef.current) {
+            transitionStartupStage('INTERVIEW_ACTIVE')
+          }
           const loaded: ConversationMessage[] = []
-          transcriptItems.forEach((item, idx) => {
+          completedItems.forEach((item, idx) => {
             if (item.questionText) {
               const qId = item.questionId || `hist-q-${idx}`
               lastSpokenQuestionIdRef.current = qId
+              markSpoken(qId)
               loaded.push({
                 id: qId,
                 sender: 'ai',
@@ -447,15 +548,15 @@ function InnerInterviewRoom() {
               })
             }
           })
-          setMessages(loaded)
+          setMessages((prev) => (prev.length > 0 ? prev : loaded))
         }
       })
       .catch((err) => {
         console.warn('Could not hydrate prior chat history:', err)
       })
-  }, [sessionId])
+  }, [sessionId, markSpoken, transitionStartupStage])
 
-  // ── Authoritative REST reconciliation on WebSocket reconnect ──
+  // ── Authoritative REST reconciliation on WebSocket reconnect or timer sync ──
   const reconcileSessionFromRest = useCallback(async () => {
     if (!sessionId) return
     setPendingCommand(null)
@@ -471,10 +572,13 @@ function InnerInterviewRoom() {
           const currentState = await interviewApi.getCurrentState(sessionId)
           if (currentState?.currentQuestion?.questionStatus === 'PENDING') {
             queryClient.setQueryData(interviewKeys.question(sessionId), currentState.currentQuestion)
-            handleIncomingQuestion(currentState.currentQuestion)
+            handleIncomingQuestion(currentState.currentQuestion, currentState.turnSequence)
           } else if (currentState && !currentState.currentQuestion) {
             queryClient.setQueryData(interviewKeys.question(sessionId), null)
             setActiveQuestion(null)
+            if (currentState.isInterviewerThinking || currentState.isEvaluating) {
+              setIsInterviewerThinking(true)
+            }
           }
         } catch {
           // Current state is read-only authoritative source
@@ -488,9 +592,17 @@ function InnerInterviewRoom() {
           'Reconnected, but failed to sync latest session state. Please refresh if needed.'
       )
     }
-  }, [sessionId, queryClient, setActiveQuestion, setIsEvaluating])
+  }, [sessionId, queryClient, setActiveQuestion, setIsEvaluating, handleIncomingQuestion])
 
-  const sendCommandRef = useRef<((payload: { type: InterviewCommandType; [k: string]: any }) => string) | null>(null)
+  const sendCommandRef = useRef<
+    ((payload: {
+      type: InterviewCommandType
+      questionId?: string
+      answerText?: string
+      timeTakenSeconds?: number
+      commandId?: string
+    }) => string) | null
+  >(null)
 
   // ── Handle all STOMP WebSocket Events ──
   const handleInterviewEvent = useCallback(
@@ -500,6 +612,9 @@ function InnerInterviewRoom() {
       }
 
       const eventType = event.eventType || event.type
+      const currentRoundType = session?.rounds?.[session?.currentRoundIndex || 0]?.roundType
+      const inCodingRound =
+        currentRoundType === 'CODING' || activeQuestionRef.current?.roundType === 'CODING'
 
       switch (eventType) {
         case 'COMMAND_ACKNOWLEDGED':
@@ -513,7 +628,7 @@ function InnerInterviewRoom() {
           setIsInterviewerThinking(false)
           if (firstQuestion?.questionStatus === 'PENDING') {
             queryClient.setQueryData(interviewKeys.question(sessionId), firstQuestion)
-            handleIncomingQuestion(firstQuestion)
+            handleIncomingQuestion(firstQuestion, event.turnSequence)
           } else {
             setActiveQuestion(null)
           }
@@ -522,6 +637,7 @@ function InnerInterviewRoom() {
         }
 
         case 'NEXT_QUESTION_READY':
+        case 'FOLLOW_UP_READY':
         case 'QUESTION_GENERATED': {
           const nextQuestion = event.payload as InterviewQuestionResponse | null
           setPendingCommand(null)
@@ -530,7 +646,7 @@ function InnerInterviewRoom() {
           setIsInterviewerThinking(false)
           if (nextQuestion?.questionStatus === 'PENDING') {
             queryClient.setQueryData(interviewKeys.question(sessionId), nextQuestion)
-            handleIncomingQuestion(nextQuestion)
+            handleIncomingQuestion(nextQuestion, event.turnSequence)
           } else {
             setActiveQuestion(null)
           }
@@ -545,9 +661,27 @@ function InnerInterviewRoom() {
           queryClient.invalidateQueries({ queryKey: interviewKeys.session(sessionId) })
           break
 
-        case 'EVALUATION_STARTED':
-          setIsEvaluating(true)
+        case 'ANSWER_SUBMITTED':
           setErrorMessage(null)
+          if (startupStageRef.current !== 'GREETING' && startupStageRef.current !== 'TRANSITION') {
+            setIsInterviewerThinking(true)
+          }
+          break
+
+        case 'INTERVIEWER_THINKING':
+        case 'EVALUATION_STARTED':
+          if (startupStageRef.current !== 'GREETING' && startupStageRef.current !== 'TRANSITION') {
+            setIsInterviewerThinking(true)
+          }
+          setErrorMessage(null)
+          break
+
+        case 'ANSWER_EVALUATED':
+          // Chat/Voice evaluations are persisted silently in background without blocking modal
+          setIsEvaluating(false)
+          clearDraft()
+          queryClient.invalidateQueries({ queryKey: interviewKeys.session(sessionId) })
+          queryClient.invalidateQueries({ queryKey: interviewKeys.transcript(sessionId) })
           break
 
         case 'EVALUATION_COMPLETED': {
@@ -555,9 +689,7 @@ function InnerInterviewRoom() {
           setIsEvaluating(false)
           setPendingCommand(null)
           setIsInterviewerThinking(false)
-
-          // If feedback is received, store last evaluation for modal or review
-          if (evalResult) {
+          if (inCodingRound && evalResult && 'evaluationId' in evalResult) {
             setLastEvaluation(evalResult)
           }
           clearDraft()
@@ -565,20 +697,29 @@ function InnerInterviewRoom() {
           break
         }
 
-        case 'ROUND_COMPLETED': {
-          const evalResult = event.payload as AnswerEvaluationResponseDto
+        case 'QUESTION_SKIPPED':
+          setPendingCommand(null)
+          setIsEvaluating(false)
+          setIsInterviewerThinking(false)
+          setActiveQuestion(null)
+          queryClient.invalidateQueries({ queryKey: interviewKeys.session(sessionId) })
+          queryClient.invalidateQueries({ queryKey: interviewKeys.transcript(sessionId) })
+          break
+
+        case 'ROUND_COMPLETED':
           setIsEvaluating(false)
           setPendingCommand(null)
           setIsInterviewerThinking(false)
-          setLastEvaluation(evalResult)
+          setActiveQuestion(null)
           clearDraft()
           queryClient.invalidateQueries({ queryKey: interviewKeys.session(sessionId) })
           break
-        }
 
         case 'INTERVIEW_PAUSED':
           setPendingCommand(null)
           setErrorMessage(null)
+          cancelSpeechRef.current?.()
+          stopListeningRef.current?.()
           queryClient.setQueryData<InterviewSessionResponse | undefined>(
             interviewKeys.session(sessionId),
             (prev) => (prev ? { ...prev, status: 'PAUSED' } : prev)
@@ -596,7 +737,9 @@ function InnerInterviewRoom() {
           queryClient.invalidateQueries({ queryKey: interviewKeys.session(sessionId) })
           break
 
+        case 'REPORT_READY':
         case 'INTERVIEW_COMPLETED': {
+          cleanupMediaAndSpeech()
           setIsEvaluating(false)
           setPendingCommand(null)
           setIsInterviewerThinking(false)
@@ -605,7 +748,7 @@ function InnerInterviewRoom() {
             | InterviewReportResponse
             | null
 
-          if (payload && 'evaluationId' in payload) {
+          if (inCodingRound && payload && 'evaluationId' in payload) {
             setLastEvaluation(payload)
             clearDraft()
             queryClient.invalidateQueries({ queryKey: interviewKeys.session(sessionId) })
@@ -618,12 +761,15 @@ function InnerInterviewRoom() {
               sessionStorage.removeItem(`tp_room_joined_${sessionId}`)
             }
             queryClient.invalidateQueries({ queryKey: interviewKeys.session(sessionId) })
+            queryClient.invalidateQueries({ queryKey: interviewKeys.report(sessionId) })
             navigate(`/interview/${sessionId}/report`, { replace: true })
           }
           break
         }
 
         case 'COMMAND_FAILED':
+        case 'INTERVIEW_ERROR':
+        case 'ERROR':
           setIsEvaluating(false)
           setPendingCommand(null)
           setIsInterviewerThinking(false)
@@ -636,13 +782,16 @@ function InnerInterviewRoom() {
     },
     [
       sessionId,
+      session?.rounds,
+      session?.currentRoundIndex,
       queryClient,
       setActiveQuestion,
-      resetQuestionTimer,
       setIsEvaluating,
       setLastEvaluation,
       clearDraft,
       navigate,
+      handleIncomingQuestion,
+      cleanupMediaAndSpeech,
     ]
   )
 
@@ -671,34 +820,18 @@ function InnerInterviewRoom() {
     sendCommandRef.current = sendCommand
   }, [sendCommand])
 
-  // ── Session Countdown Expiry ──
-  const expiryHandledRef = useRef(false)
+  // ── Session Countdown Display Sync (server-authoritative expiry) ──
+  const expirySyncTriggeredRef = useRef(false)
   useEffect(() => {
     if (!sessionId || session?.status !== 'IN_PROGRESS' || !session?.startedAt) return
-    if (remainingSeconds > 0 || expiryHandledRef.current || isEvaluating) return
+    if (remainingSeconds > 0 || expirySyncTriggeredRef.current || isEvaluating) return
 
-    expiryHandledRef.current = true
-    if (isConnected && !isReconciling && sendCommandRef.current) {
-      try {
-        sendCommandRef.current({ type: 'END_INTERVIEW' })
-        return
-      } catch {
-        // Fallback to REST
-      }
-    }
-
-    interviewApi
-      .endSession(sessionId)
-      .then(() => {
-        queryClient.invalidateQueries({ queryKey: interviewKeys.session(sessionId) })
-      })
-      .catch((err) => {
-        expiryHandledRef.current = false
-        setErrorMessage(
-          getErrorMessage(err) || 'Interview duration elapsed. Please end session to view your report.'
-        )
-      })
-  }, [sessionId, session?.status, session?.startedAt, remainingSeconds, isEvaluating, isConnected, isReconciling, queryClient])
+    expirySyncTriggeredRef.current = true
+    const timer = window.setTimeout(() => {
+      void reconcileSessionFromRest()
+    }, 2000)
+    return () => window.clearTimeout(timer)
+  }, [sessionId, session?.status, session?.startedAt, remainingSeconds, isEvaluating, reconcileSessionFromRest])
 
   // Helper: Send live STOMP command
   const sendLiveCommand = (
@@ -729,8 +862,9 @@ function InnerInterviewRoom() {
     micEnabled: boolean
     speakerEnabled: boolean
   }) => {
-    // Prevent status hydration from treating this fresh session as a resumed one.
-    startedFromDeviceSetupRef.current = true
+    // Prevent REST hydration or transcript hydration from overriding greeting startup flow
+    hasStartedFromSetupRef.current = true
+    setHasStartedFromSetup(true)
     // 1. Unlock browser audio synthesis via candidate interaction
     unlockAudio()
 
@@ -743,7 +877,9 @@ function InnerInterviewRoom() {
           try {
             track.enabled = false
             track.stop()
-          } catch {}
+          } catch {
+            // Ignore stopped track error
+          }
         }
       })
     }
@@ -759,8 +895,9 @@ function InnerInterviewRoom() {
       sessionStorage.setItem(`tp_room_joined_${sessionId}`, 'true')
     }
 
-    // 2. Natural AI Greeting and introductory dialogue
-    setStartupStage('GREETING')
+    // 2. Natural AI Greeting and introductory dialogue (no premature thinking indicator during greeting)
+    transitionStartupStage('GREETING')
+    setIsInterviewerThinking(false)
     const currentRound = session?.rounds?.[session?.currentRoundIndex || 0]
     const roundTitle = formatRoundTitle(currentRound?.roundType || 'TECHNICAL')
     const greetingText = `Hi ${candidateName}! Welcome to your virtual ${roundTitle} interview. I'm glad to have you here today. Take your time with your answers, and let's have a comfortable conversation.`
@@ -781,20 +918,21 @@ function InnerInterviewRoom() {
       ]
     })
 
-    // Speak greeting aloud immediately and trigger handleGreetingFinished upon completion
+    // Speak greeting aloud immediately and trigger handleGreetingFinished on completion/failure/timeout
     if (settings.speakerEnabled && !greetingSpokenRef.current) {
       greetingSpokenRef.current = true
-      speak(greetingText, greetingId, false, () => {
-        handleGreetingFinished()
+      speak(greetingText, greetingId, {
+        onEnd: handleGreetingFinished,
+        onError: handleGreetingFinished,
+        onTimeout: handleGreetingFinished,
       })
     } else {
       greetingSpokenRef.current = true
       handleGreetingFinished()
     }
 
-    // If session is still CREATED, initiate session start on backend
+    // If session is still CREATED, initiate session start on backend silently in background
     if (session?.status === 'CREATED') {
-      setIsInterviewerThinking(true)
       sendLiveCommand({ type: 'START_INTERVIEW' }, 'Failed to start interview session.')
     }
   }
@@ -953,46 +1091,16 @@ function InnerInterviewRoom() {
   }
 
   const handleEndInterview = () => {
-    cancelSpeech()
-    stopListening()
-    const tracksToStop = new Set<MediaStreamTrack>([
-      ...activeVideoTracksRef.current,
-      ...(mediaStreamRef.current?.getTracks() || []),
-      ...(mediaStream?.getTracks() || []),
-    ])
-    tracksToStop.forEach((track) => {
-      try {
-        track.enabled = false
-        track.stop()
-      } catch {}
-    })
-    activeVideoTracksRef.current.clear()
-    mediaStreamRef.current = null
-    setMediaStream(null)
-    setIsCameraEnabled(false)
-    setIsMicEnabled(false)
+    cleanupMediaAndSpeech()
     sendLiveCommand({ type: 'END_INTERVIEW' }, 'Failed to end session.')
   }
 
   // Clean up media streams and speech on unmount
   useEffect(() => {
     return () => {
-      cancelSpeechRef.current?.()
-      stopListeningRef.current?.()
-      const tracksToStop = new Set<MediaStreamTrack>([
-        ...activeVideoTracksRef.current,
-        ...(mediaStreamRef.current?.getTracks() || []),
-      ])
-      tracksToStop.forEach((track) => {
-        try {
-          track.enabled = false
-          track.stop()
-        } catch {}
-      })
-      activeVideoTracksRef.current.clear()
-      mediaStreamRef.current = null
+      cleanupMediaAndSpeech()
     }
-  }, [])
+  }, [cleanupMediaAndSpeech])
 
   // ─────────────────────────────────────────────────────────────
   // VIEW 1: PRE-INTERVIEW DEVICE SETUP
@@ -1010,8 +1118,10 @@ function InnerInterviewRoom() {
     )
   }
 
-  const isCodingRound = activeQuestion?.roundType === 'CODING'
-  const isSystemDesignRound = activeQuestion?.roundType === 'SYSTEM_DESIGN'
+  const activeSessionRoundType = session?.rounds?.[session?.currentRoundIndex || 0]?.roundType
+  const isCodingRound = activeSessionRoundType === 'CODING' || activeQuestion?.roundType === 'CODING'
+  const isSystemDesignRound =
+    activeSessionRoundType === 'SYSTEM_DESIGN' || activeQuestion?.roundType === 'SYSTEM_DESIGN'
 
   // ─────────────────────────────────────────────────────────────
   // VIEW 2: HYBRID AI VIDEO INTERVIEW ROOM (35% Left / 65% Right)
@@ -1103,8 +1213,8 @@ function InnerInterviewRoom() {
             RIGHT SECTION: 65% Width – Primary Interview Workspace
         ─────────────────────────────────────────────────────────── */}
         <main className="flex-1 w-full h-full flex flex-col overflow-hidden bg-card">
-          {/* Coding Round Workspace */}
-          {isCodingRound && activeQuestion ? (
+          {/* Coding Round Workspace (kept mounted during coding startup to avoid layout flicker) */}
+          {isCodingRound ? (
             <div className="flex-1 w-full h-full flex flex-col overflow-hidden">
               {/* Coding Round Workspace Tabs */}
               <div className="h-10 border-b border-border bg-secondary-bg/40 px-3 flex items-center justify-between gap-2 flex-shrink-0">
@@ -1139,7 +1249,14 @@ function InnerInterviewRoom() {
 
               {/* View Tab Body */}
               <div className="flex-1 w-full overflow-hidden">
-                {codingActiveTab === 'code' ? (
+                {!activeQuestion ? (
+                  <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-3 bg-card">
+                    <div className="w-8 h-8 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                    <p className="text-xs font-mono text-muted-foreground">
+                      Preparing coding problem workspace...
+                    </p>
+                  </div>
+                ) : codingActiveTab === 'code' ? (
                   <CodingInterviewWorkspace
                     question={activeQuestion}
                     codeText={
@@ -1165,7 +1282,7 @@ function InnerInterviewRoom() {
                     statusDetail={statusDetail}
                     onPause={handlePauseSession}
                     onResume={handleResumeSession}
-                    isPaused={false}
+                    isPaused={session?.status === 'PAUSED'}
                     isEnding={isEnding}
                     isControlsDisabled={!isConnected || isReconciling || pendingCommand !== null}
                     errorMessage={errorMessage}

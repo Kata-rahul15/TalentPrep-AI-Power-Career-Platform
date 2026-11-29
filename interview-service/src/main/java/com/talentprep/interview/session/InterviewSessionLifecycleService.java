@@ -9,9 +9,11 @@ import com.talentprep.interview.exception.InterviewNotFoundException;
 import com.talentprep.interview.exception.InvalidSessionStateException;
 import com.talentprep.interview.exception.UnauthorizedSessionException;
 import com.talentprep.interview.evaluation.ReportGenerationService;
+import com.talentprep.interview.repository.InterviewReportRepository;
 import com.talentprep.interview.repository.InterviewSessionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,18 +29,25 @@ public class InterviewSessionLifecycleService {
     private final InterviewSessionRepository sessionRepository;
     private final InterviewSessionService sessionService;
     private final ReportGenerationService reportGenerationService;
+    private final QuestionFlowCoordinator questionFlowCoordinator;
+    private final InterviewReportRepository reportRepository;
 
+    @Autowired
     public InterviewSessionLifecycleService(InterviewSessionRepository sessionRepository,
                                             InterviewSessionService sessionService,
-                                            ReportGenerationService reportGenerationService) {
+                                            ReportGenerationService reportGenerationService,
+                                            QuestionFlowCoordinator questionFlowCoordinator,
+                                            InterviewReportRepository reportRepository) {
         this.sessionRepository = sessionRepository;
         this.sessionService = sessionService;
         this.reportGenerationService = reportGenerationService;
+        this.questionFlowCoordinator = questionFlowCoordinator;
+        this.reportRepository = reportRepository;
     }
 
     @Transactional
     public void pauseSession(UUID sessionId, UUID userId) {
-        InterviewSession session = requireOwnedSession(sessionId, userId);
+        InterviewSession session = requireOwnedSessionForUpdate(sessionId, userId);
         if (session.getStatus() != InterviewStatus.IN_PROGRESS
                 && session.getStatus() != InterviewStatus.ROUND_TRANSITION) {
             throw new InvalidSessionStateException("Cannot pause session in status: " + session.getStatus());
@@ -51,7 +60,7 @@ public class InterviewSessionLifecycleService {
 
     @Transactional
     public void resumeSession(UUID sessionId, UUID userId) {
-        InterviewSession session = requireOwnedSession(sessionId, userId);
+        InterviewSession session = requireOwnedSessionForUpdate(sessionId, userId);
         if (session.getStatus() != InterviewStatus.PAUSED) {
             throw new InvalidSessionStateException("Cannot resume session that is not PAUSED.");
         }
@@ -81,17 +90,26 @@ public class InterviewSessionLifecycleService {
 
     @Transactional
     public InterviewReportResponse endSessionEarly(UUID sessionId, UUID userId) {
-        InterviewSession session = requireOwnedSession(sessionId, userId);
+        InterviewSession session = requireOwnedSessionForUpdate(sessionId, userId);
+        if (session.getStatus() == InterviewStatus.REPORT_GENERATED) {
+            InterviewReport existing = reportRepository.findBySessionId(sessionId)
+                    .orElseGet(() -> reportGenerationService.generateReport(session));
+            return toReportResponse(existing);
+        }
+
         if (session.getStatus() != InterviewStatus.IN_PROGRESS
                 && session.getStatus() != InterviewStatus.ROUND_TRANSITION
-                && session.getStatus() != InterviewStatus.PAUSED) {
+                && session.getStatus() != InterviewStatus.PAUSED
+                && session.getStatus() != InterviewStatus.COMPLETED) {
             throw new InvalidSessionStateException("Cannot end session in status: " + session.getStatus());
         }
-        session.setStatus(InterviewStatus.COMPLETED);
-        session.setCompletedAt(LocalDateTime.now());
-        sessionRepository.save(session);
 
-        InterviewReport report = reportGenerationService.generateReport(session);
+        InterviewReport report = questionFlowCoordinator.completeSessionNowLocked(
+                session, LocalDateTime.now(), "SESSION_ENDED_EARLY");
+        return toReportResponse(report);
+    }
+
+    private InterviewReportResponse toReportResponse(InterviewReport report) {
         return InterviewReportResponse.builder()
                 .reportId(report.getId())
                 .sessionId(report.getSession().getId())
@@ -106,8 +124,9 @@ public class InterviewSessionLifecycleService {
                 .build();
     }
 
-    private InterviewSession requireOwnedSession(UUID sessionId, UUID userId) {
-        InterviewSession session = sessionRepository.findById(sessionId)
+    private InterviewSession requireOwnedSessionForUpdate(UUID sessionId, UUID userId) {
+        InterviewSession session = sessionRepository.findByIdForUpdate(sessionId)
+                .or(() -> sessionRepository.findById(sessionId))
                 .orElseThrow(() -> new InterviewNotFoundException(sessionId));
         if (!session.getUserId().equals(userId)) {
             throw new UnauthorizedSessionException(sessionId, userId);

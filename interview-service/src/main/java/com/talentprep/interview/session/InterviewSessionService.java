@@ -24,8 +24,10 @@ import com.talentprep.interview.exception.UnauthorizedSessionException;
 import com.talentprep.interview.repository.*;
 import com.talentprep.interview.usage.EntitlementService;
 import com.talentprep.interview.agent.FollowUpDecisionWorker;
+import com.talentprep.interview.config.InterviewPolicyProperties;
 import com.talentprep.interview.evaluation.AnswerEvaluationWorker;
 import com.talentprep.interview.websocket.dto.InterviewEvent;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -62,6 +64,7 @@ public class InterviewSessionService {
     private final QuestionFlowCoordinator questionFlowCoordinator;
     private final SimpMessagingTemplate messagingTemplate;
     private final AsyncInterviewTaskRepository taskRepository;
+    private final InterviewPolicyProperties policyProperties;
 
     public InterviewSessionService(
             InterviewSessionRepository sessionRepository,
@@ -82,6 +85,34 @@ public class InterviewSessionService {
             QuestionFlowCoordinator questionFlowCoordinator,
             SimpMessagingTemplate messagingTemplate,
             AsyncInterviewTaskRepository taskRepository) {
+        this(sessionRepository, roundRepository, questionRepository, snapshotRepository,
+                candidateContextService, entitlementService, questionService, answerService,
+                reportGenerationService, codeExecutionService, codingSubmissionService, objectMapper,
+                evaluationWorker, followUpWorker, questionPreparationWorker, questionFlowCoordinator,
+                messagingTemplate, taskRepository, new InterviewPolicyProperties());
+    }
+
+    @Autowired
+    public InterviewSessionService(
+            InterviewSessionRepository sessionRepository,
+            InterviewRoundRepository roundRepository,
+            InterviewQuestionRepository questionRepository,
+            CandidateContextSnapshotRepository snapshotRepository,
+            CandidateContextService candidateContextService,
+            EntitlementService entitlementService,
+            InterviewQuestionService questionService,
+            InterviewAnswerService answerService,
+            ReportGenerationService reportGenerationService,
+            CodeExecutionService codeExecutionService,
+            CodingSubmissionService codingSubmissionService,
+            ObjectMapper objectMapper,
+            AnswerEvaluationWorker evaluationWorker,
+            FollowUpDecisionWorker followUpWorker,
+            QuestionPreparationWorker questionPreparationWorker,
+            QuestionFlowCoordinator questionFlowCoordinator,
+            SimpMessagingTemplate messagingTemplate,
+            AsyncInterviewTaskRepository taskRepository,
+            InterviewPolicyProperties policyProperties) {
         this.sessionRepository = sessionRepository;
         this.roundRepository = roundRepository;
         this.questionRepository = questionRepository;
@@ -100,6 +131,7 @@ public class InterviewSessionService {
         this.questionFlowCoordinator = questionFlowCoordinator;
         this.messagingTemplate = messagingTemplate;
         this.taskRepository = taskRepository;
+        this.policyProperties = policyProperties != null ? policyProperties : new InterviewPolicyProperties();
     }
 
     private static final long SETUP_SNAPSHOT_TTL_MINUTES = 2;
@@ -318,10 +350,12 @@ public class InterviewSessionService {
                 .build();
         sessionSnapshot = snapshotRepository.save(sessionSnapshot);
 
-        // 4. Create interview session
-        int resolvedDuration = request.getDurationMinutes() != null && request.getDurationMinutes() > 0
-                ? request.getDurationMinutes()
-                : 45;
+        // 4. Create interview session using strict server-authoritative duration & question policy
+        int resolvedDuration = policyProperties.resolveAndValidateDuration(
+                request.getRounds(), request.getDurationMinutes());
+        List<Integer> roundTargets = policyProperties.distributePrimaryQuestions(
+                request.getRounds(), resolvedDuration);
+
         InterviewSession session = InterviewSession.builder()
                 .userId(userId)
                 .snapshot(sessionSnapshot)
@@ -339,15 +373,15 @@ public class InterviewSessionService {
 
         // 5. Initialize rounds
         List<InterviewRound> rounds = new ArrayList<>();
-        int order = 1;
-        int totalRounds = request.getRounds().size();
-        for (RoundType roundType : request.getRounds()) {
+        List<RoundType> requestedRounds = request.getRounds();
+        for (int i = 0; i < requestedRounds.size(); i++) {
+            RoundType roundType = requestedRounds.get(i);
             InterviewRound round = InterviewRound.builder()
                     .session(session)
-                    .roundOrder(order++)
+                    .roundOrder(i + 1)
                     .roundType(roundType)
                     .status(RoundStatus.PENDING)
-                    .targetQuestionCount(computeTargetQuestionCount(roundType, resolvedDuration, totalRounds))
+                    .targetQuestionCount(roundTargets.get(i))
                     .completedQuestionCount(0)
                     .build();
             rounds.add(round);
@@ -375,22 +409,37 @@ public class InterviewSessionService {
 
     @Transactional
     public InterviewQuestionResponse startSession(UUID sessionId, UUID userId) {
-        InterviewSession session = requireOwnedSession(sessionId, userId);
+        InterviewSession preCheck = requireOwnedSession(sessionId, userId);
+        if (preCheck.getStatus() == InterviewStatus.CREATED) {
+            // Canonical lock order: InterviewUsage -> InterviewSession
+            entitlementService.lockUsage(userId);
+        }
+
+        InterviewSession session = requireOwnedSessionForUpdate(sessionId, userId);
+        List<InterviewRound> rounds = roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId);
+
+        if (session.getStatus() == InterviewStatus.IN_PROGRESS) {
+            InterviewQuestionResponse existingQ1 = findIdempotentFirstQuestion(session, rounds);
+            if (existingQ1 != null) {
+                afterCommit(() -> publishEvent(session, "INTERVIEW_STARTED", existingQ1));
+                return existingQ1;
+            }
+            throw new InvalidSessionStateException("Session cannot be started from state: " + session.getStatus());
+        }
 
         if (session.getStatus() != InterviewStatus.CREATED) {
             throw new InvalidSessionStateException("Session cannot be started from state: " + session.getStatus());
         }
 
-        // Consume reserved quota on formal start
+        if (rounds.isEmpty()) {
+            throw new InvalidSessionStateException("Interview session has no rounds configured.");
+        }
+
+        // Consume reserved quota on formal start while holding InterviewUsage -> InterviewSession locks
         entitlementService.consumeSessionQuota(userId);
 
         session.setStatus(InterviewStatus.IN_PROGRESS);
         session.setStartedAt(LocalDateTime.now());
-
-        List<InterviewRound> rounds = roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId);
-        if (rounds.isEmpty()) {
-            throw new InvalidSessionStateException("Interview session has no rounds configured.");
-        }
 
         InterviewRound firstRound = rounds.get(0);
         firstRound.setStatus(RoundStatus.IN_PROGRESS);
@@ -400,14 +449,35 @@ public class InterviewSessionService {
 
         CandidateContext context = restoreCandidateContext(session);
         InterviewQuestionResponse q1 = questionService.generateQuestion(session, firstRound, context, List.of(), 1);
-        publishEvent(session, "INTERVIEW_STARTED", q1);
-        publishEvent(session, "NEXT_QUESTION_READY", q1);
+        sessionRepository.save(session);
+        afterCommit(() -> publishEvent(session, "INTERVIEW_STARTED", q1));
         return q1;
+    }
+
+    private InterviewQuestionResponse findIdempotentFirstQuestion(InterviewSession session, List<InterviewRound> rounds) {
+        if (rounds.isEmpty()) {
+            return null;
+        }
+        int turnSequence = session.getTurnSequence() != null ? session.getTurnSequence() : 0;
+        if (turnSequence > 1) {
+            return null;
+        }
+        InterviewRound firstRound = rounds.get(0);
+        List<InterviewQuestion> questions = questionRepository.findAllByRoundIdOrderByQuestionOrderAsc(firstRound.getId());
+        boolean hasAnswers = questions.stream().anyMatch(q -> q.getAnswer() != null || q.getQuestionStatus() == QuestionStatus.ANSWERED);
+        if (hasAnswers) {
+            return null;
+        }
+        return questions.stream()
+                .filter(q -> q.getQuestionStatus() == QuestionStatus.PENDING && !Boolean.TRUE.equals(q.getIsFollowUp()))
+                .findFirst()
+                .map(q -> questionService.toResponse(q, firstRound, session))
+                .orElse(null);
     }
 
     @Transactional
     public InterviewQuestionResponse getNextQuestion(UUID sessionId, UUID userId) {
-        InterviewSession session = requireOwnedSession(sessionId, userId);
+        InterviewSession session = requireOwnedSessionForUpdate(sessionId, userId);
 
         if (session.getStatus() != InterviewStatus.IN_PROGRESS && session.getStatus() != InterviewStatus.ROUND_TRANSITION) {
             throw new InvalidSessionStateException("Cannot get next question when session is: " + session.getStatus());
@@ -419,10 +489,11 @@ public class InterviewSessionService {
             return null; // All rounds completed
         }
 
-        if (session.isTimeExpired(LocalDateTime.now())) {
+        LocalDateTime now = LocalDateTime.now();
+        if (session.isTimeExpired(now)) {
             log.info("Session {} reached configured duration ({} min); completing session",
                     sessionId, session.getDurationMinutes());
-            completeSessionOnExpiry(session, rounds);
+            questionFlowCoordinator.expireSessionLocked(session, now);
             return null;
         }
 
@@ -452,7 +523,7 @@ public class InterviewSessionService {
                 sessionRepository.save(session);
 
                 InterviewQuestionResponse response = questionService.toResponse(q, currentRound, session);
-                publishEvent(session, "NEXT_QUESTION_READY", response);
+                afterCommit(() -> publishEvent(session, "NEXT_QUESTION_READY", response));
                 return response;
             }
         }
@@ -482,76 +553,112 @@ public class InterviewSessionService {
             return null;
         }
 
-        // 3. If target count reached for this round, advance round or finish interview
-        if (currentRound.getCompletedQuestionCount() >= currentRound.getTargetQuestionCount()) {
+        // 3. If target count or session budget reached for this round, advance round or finish interview
+        boolean sessionBudgetReached = isConversationalSessionLimitReached(session, rounds);
+        int targetCount = currentRound.getTargetQuestionCount() != null ? currentRound.getTargetQuestionCount() : 1;
+        int completedCount = currentRound.getCompletedQuestionCount() != null ? currentRound.getCompletedQuestionCount() : 0;
+
+        if (completedCount >= targetCount || sessionBudgetReached) {
             currentRound.setStatus(RoundStatus.COMPLETED);
-            currentRound.setCompletedAt(LocalDateTime.now());
+            if (currentRound.getCompletedAt() == null) {
+                currentRound.setCompletedAt(now);
+            }
             roundRepository.save(currentRound);
 
-            if (currentIdx + 1 < rounds.size()) {
+            if (!sessionBudgetReached && currentIdx + 1 < rounds.size()) {
                 session.setCurrentRoundIndex(currentIdx + 1);
                 session.setStatus(InterviewStatus.IN_PROGRESS);
                 InterviewRound nextRound = rounds.get(currentIdx + 1);
                 nextRound.setStatus(RoundStatus.IN_PROGRESS);
-                nextRound.setStartedAt(LocalDateTime.now());
+                if (nextRound.getStartedAt() == null) {
+                    nextRound.setStartedAt(now);
+                }
                 roundRepository.save(nextRound);
                 sessionRepository.save(session);
+                Map<String, Object> roundCompletedPayload = Map.of(
+                        "completedRoundOrder", currentRound.getRoundOrder(),
+                        "completedRoundType", currentRound.getRoundType().name(),
+                        "nextRoundIndex", session.getCurrentRoundIndex(),
+                        "nextRoundType", nextRound.getRoundType().name()
+                );
+                afterCommit(() -> publishEvent(session, "ROUND_COMPLETED", roundCompletedPayload));
                 currentRound = nextRound;
                 existingQuestions = List.of();
             } else {
-                session.setStatus(InterviewStatus.COMPLETED);
-                session.setCompletedAt(LocalDateTime.now());
-                sessionRepository.save(session);
-                reportGenerationService.generateReport(session);
-                publishEvent(session, "INTERVIEW_COMPLETED", Map.of("sessionId", session.getId()));
-                publishEvent(session, "REPORT_READY", Map.of("sessionId", session.getId()));
+                questionFlowCoordinator.checkAndCompleteIfReadyLocked(session, now);
                 return null;
             }
         }
 
-        // 4. Generate next base question in sequence
+        // 4. Generate next base question in sequence (only if conversational session limits permit)
+        if (isConversationalSessionLimitReached(session, rounds)) {
+            questionFlowCoordinator.checkAndCompleteIfReadyLocked(session, now);
+            return null;
+        }
+
         List<ConversationTurn> history = buildConversationHistory(existingQuestions);
         CandidateContext context = restoreCandidateContext(session);
         int nextOrder = existingQuestions.size() + 1;
 
         InterviewQuestionResponse nextQuestion = questionService.generateQuestion(session, currentRound, context, history, nextOrder);
-        publishEvent(session, "NEXT_QUESTION_READY", nextQuestion);
+        sessionRepository.save(session);
+        afterCommit(() -> publishEvent(session, "NEXT_QUESTION_READY", nextQuestion));
         return nextQuestion;
     }
 
     /**
      * V1 Asynchronous Answer Submission:
-     * 1. Validates ownership and active session.
+     * 1. Validates ownership, expiry, and active session under canonical lock order.
      * 2. Atomically persists answer and registers durable async tasks (idempotent).
-     * 3. Publishes ANSWER_RECEIVED and INTERVIEWER_THINKING over WebSocket.
-     * 4. Dispatches independent async workers for evaluation and follow-up generation.
-     * 5. Returns HTTP 202 Accepted immediately.
+     * 3. Increments primary progress only for non-follow-up questions.
+     * 4. Dispatches independent async workers post-commit and returns HTTP 202 Accepted immediately.
      */
     @Transactional
     public AnswerAcceptedResponse submitAnswer(UUID sessionId, SubmitAnswerRequest request, UUID userId) {
-        InterviewQuestion question = questionRepository.findById(request.getQuestionId())
-                .orElseThrow(() -> new IllegalArgumentException("Question not found: " + request.getQuestionId()));
-        requireQuestionBelongsToSession(question, sessionId);
+        InterviewSession preCheck = requireOwnedSession(sessionId, userId);
+        if (preCheck.isTimeExpired(LocalDateTime.now())) {
+            questionFlowCoordinator.expireSessionIfElapsed(sessionId);
+            throw new InvalidSessionStateException("Interview session duration has expired.");
+        }
 
-        InterviewRound round = question.getRound();
-        InterviewSession session = requireOwnedSession(round.getSession().getId(), userId);
-
+        // Canonical lock order: InterviewSession -> InterviewRound -> InterviewQuestion
+        InterviewSession session = requireOwnedSessionForUpdate(sessionId, userId);
         if (session.getStatus() != InterviewStatus.IN_PROGRESS) {
             throw new InvalidSessionStateException("Cannot submit answer to session in status: " + session.getStatus());
         }
+        LocalDateTime now = LocalDateTime.now();
+        if (session.isTimeExpired(now)) {
+            throw new InvalidSessionStateException("Interview session duration has expired.");
+        }
+
+        InterviewQuestion question = questionRepository.findByIdForUpdate(request.getQuestionId())
+                .or(() -> questionRepository.findById(request.getQuestionId()))
+                .orElseThrow(() -> new IllegalArgumentException("Question not found: " + request.getQuestionId()));
+        requireQuestionBelongsToSession(question, sessionId);
+
         if (question.getQuestionStatus() != QuestionStatus.PENDING) {
             throw new InvalidSessionStateException("Question has already been answered or skipped.");
         }
 
-        var submissionResult = answerService.saveAnswerAndRegisterTasks(question, request, sessionId);
+        InterviewRound round = roundRepository.findByIdForUpdate(question.getRound().getId())
+                .orElse(question.getRound());
+        List<InterviewRound> rounds = roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId);
+        PrepDecision prepDecision = evaluateNextMainPrepDecision(session, round, question, rounds, now);
+
+        var submissionResult = answerService.saveAnswerAndRegisterTasks(
+                question, request, sessionId, prepDecision.shouldPrepareNextMain());
         InterviewAnswer answer = submissionResult.answer();
 
         int nextTurn = (session.getTurnSequence() != null ? session.getTurnSequence() : 0) + 1;
         session.setTurnSequence(nextTurn);
         sessionRepository.save(session);
 
-        round.setCompletedQuestionCount(round.getCompletedQuestionCount() + 1);
-        roundRepository.save(round);
+        // Primary-question progress increments ONLY when a primary (non-follow-up) question is completed.
+        if (!Boolean.TRUE.equals(question.getIsFollowUp()) && !submissionResult.isExisting()) {
+            int currentCompleted = round.getCompletedQuestionCount() != null ? round.getCompletedQuestionCount() : 0;
+            round.setCompletedQuestionCount(currentCompleted + 1);
+            roundRepository.save(round);
+        }
 
         // Dispatch only after the answer and durable task rows have committed. Otherwise
         // an async worker can race the submitting transaction and fail to see its rows.
@@ -559,9 +666,9 @@ public class InterviewSessionService {
             CandidateContext context = restoreCandidateContext(session);
             List<InterviewQuestion> roundQuestions = questionRepository.findAllByRoundIdOrderByQuestionOrderAsc(round.getId());
             List<ConversationTurn> history = buildConversationHistory(roundQuestions);
-            long remainingSeconds = session.computeRemainingSeconds(LocalDateTime.now());
+            long remainingSeconds = session.computeRemainingSeconds(now);
 
-            UUID asyncRoundId = round.getId();
+            UUID asyncRoundId = prepDecision.targetRoundId() != null ? prepDecision.targetRoundId() : round.getId();
             afterCommit(() -> dispatchAsyncProcessing(
                     session, asyncRoundId, question, answer,
                     submissionResult.evaluationTask(), submissionResult.followUpTask(),
@@ -573,6 +680,62 @@ public class InterviewSessionService {
                 .status("RECEIVED")
                 .sessionId(sessionId)
                 .build();
+    }
+
+    private record PrepDecision(boolean shouldPrepareNextMain, UUID targetRoundId) {}
+
+    private PrepDecision evaluateNextMainPrepDecision(
+            InterviewSession session,
+            InterviewRound currentRound,
+            InterviewQuestion currentQuestion,
+            List<InterviewRound> rounds,
+            LocalDateTime now) {
+        if (Boolean.TRUE.equals(currentQuestion.getIsFollowUp()) || currentRound.getRoundType() == RoundType.CODING) {
+            return new PrepDecision(false, currentRound.getId());
+        }
+        if (session.computeRemainingSeconds(now) < policyProperties.getMinRemainingSecondsForNextQuestion()) {
+            return new PrepDecision(false, currentRound.getId());
+        }
+
+        Integer duration = session.getDurationMinutes();
+        var profile = duration != null ? policyProperties.getConversationalProfiles().get(duration) : null;
+        if (profile != null) {
+            long totalPrimaries = questionRepository.countDeliveredPrimaryBySessionId(session.getId());
+            long totalDelivered = questionRepository.countDeliveredBySessionId(session.getId());
+            if (totalPrimaries >= profile.getPrimaryQuestions() || totalDelivered >= profile.getMaxTotalQuestions()) {
+                return new PrepDecision(false, currentRound.getId());
+            }
+        }
+
+        long deliveredInRound = questionRepository.countDeliveredPrimaryByRoundId(currentRound.getId());
+        int roundTarget = currentRound.getTargetQuestionCount() != null ? currentRound.getTargetQuestionCount() : 1;
+        if (deliveredInRound < roundTarget) {
+            return new PrepDecision(true, currentRound.getId());
+        }
+
+        int currentIdx = session.getCurrentRoundIndex() != null ? session.getCurrentRoundIndex() : 0;
+        if (rounds != null && currentIdx + 1 < rounds.size()) {
+            InterviewRound nextRound = rounds.get(currentIdx + 1);
+            if (nextRound.getRoundType() != RoundType.CODING) {
+                return new PrepDecision(true, nextRound.getId());
+            }
+        }
+        return new PrepDecision(false, currentRound.getId());
+    }
+
+    private boolean isConversationalSessionLimitReached(InterviewSession session, List<InterviewRound> rounds) {
+        if (rounds == null || rounds.stream().anyMatch(r -> r.getRoundType() == RoundType.CODING)) {
+            return false;
+        }
+        Integer duration = session.getDurationMinutes();
+        var profile = duration != null ? policyProperties.getConversationalProfiles().get(duration) : null;
+        if (profile == null) {
+            return false;
+        }
+        long deliveredPrimaries = questionRepository.countDeliveredPrimaryBySessionId(session.getId());
+        long deliveredTotal = questionRepository.countDeliveredBySessionId(session.getId());
+        return deliveredPrimaries >= profile.getPrimaryQuestions()
+                || deliveredTotal >= profile.getMaxTotalQuestions();
     }
 
     /**
@@ -645,9 +808,6 @@ public class InterviewSessionService {
         InterviewSession eventSession = sessionRepository.findById(sessionId).orElse(submittedSession);
         publishEvent(eventSession, "ANSWER_SUBMITTED",
                 Map.of("answerId", answer.getId(), "questionId", question.getId()));
-        // Keep the legacy name during frontend migration.
-        publishEvent(eventSession, "ANSWER_RECEIVED",
-                Map.of("answerId", answer.getId(), "questionId", question.getId()));
         publishEvent(eventSession, "INTERVIEWER_THINKING",
                 Map.of("questionId", question.getId()));
 
@@ -701,7 +861,6 @@ public class InterviewSessionService {
         try {
             int seq = session.getTurnSequence() != null ? session.getTurnSequence() : 0;
             InterviewEvent event = InterviewEvent.of(eventType, session.getId(), seq, payload);
-            messagingTemplate.convertAndSend("/topic/interviews/" + session.getId(), event);
             messagingTemplate.convertAndSendToUser(session.getUserId().toString(), "/queue/interviews/events", event);
         } catch (Exception ex) {
             log.warn("Failed to publish WebSocket event {} for session {}: {}", eventType, session.getId(), ex.getMessage());
@@ -732,8 +891,10 @@ public class InterviewSessionService {
 
         AnswerEvaluation eval = answerService.submitAndEvaluate(question, request, context, history);
 
-        round.setCompletedQuestionCount(round.getCompletedQuestionCount() + 1);
-        roundRepository.save(round);
+        if (!Boolean.TRUE.equals(question.getIsFollowUp())) {
+            round.setCompletedQuestionCount(round.getCompletedQuestionCount() + 1);
+            roundRepository.save(round);
+        }
 
         boolean timeExpired = session.isTimeExpired(LocalDateTime.now());
         boolean roundDone = round.getCompletedQuestionCount() >= round.getTargetQuestionCount() || timeExpired;
@@ -782,14 +943,14 @@ public class InterviewSessionService {
             throw new IllegalArgumentException("Message must not be blank.");
         }
 
-        InterviewSession session = requireOwnedSession(sessionId, userId);
+        InterviewSession session = requireOwnedSessionForUpdate(sessionId, userId);
         if (session.getStatus() != InterviewStatus.IN_PROGRESS && session.getStatus() != InterviewStatus.ROUND_TRANSITION) {
             throw new InvalidSessionStateException("Cannot respond when session is in status: " + session.getStatus());
         }
 
-        if (session.isTimeExpired(LocalDateTime.now())) {
-            List<InterviewRound> rounds = roundRepository.findAllBySessionIdOrderByRoundOrderAsc(sessionId);
-            completeSessionOnExpiry(session, rounds);
+        LocalDateTime now = LocalDateTime.now();
+        if (session.isTimeExpired(now)) {
+            questionFlowCoordinator.expireSessionLocked(session, now);
             return InterviewRespondResponse.builder()
                     .sessionId(sessionId)
                     .response("Interview session duration has expired. The interview has been completed.")
@@ -844,8 +1005,10 @@ public class InterviewSessionService {
 
             AnswerEvaluation eval = answerService.submitAndEvaluate(pendingQuestion, answerRequest, context, history);
 
-            currentRound.setCompletedQuestionCount(currentRound.getCompletedQuestionCount() + 1);
-            roundRepository.save(currentRound);
+            if (!Boolean.TRUE.equals(pendingQuestion.getIsFollowUp())) {
+                currentRound.setCompletedQuestionCount(currentRound.getCompletedQuestionCount() + 1);
+                roundRepository.save(currentRound);
+            }
 
             boolean timeExpired = session.isTimeExpired(LocalDateTime.now());
             boolean roundDone = currentRound.getCompletedQuestionCount() >= currentRound.getTargetQuestionCount() || timeExpired;
@@ -935,6 +1098,15 @@ public class InterviewSessionService {
         return session;
     }
 
+    private InterviewSession requireOwnedSessionForUpdate(UUID sessionId, UUID userId) {
+        InterviewSession session = sessionRepository.findByIdForUpdate(sessionId)
+                .orElseThrow(() -> new InterviewNotFoundException(sessionId));
+        if (!session.getUserId().equals(userId)) {
+            throw new UnauthorizedSessionException(sessionId, userId);
+        }
+        return session;
+    }
+
     private CandidateContext restoreCandidateContext(InterviewSession session) {
         CandidateContextSnapshot snapshot = session.getSnapshot();
         return objectMapper.convertValue(snapshot.getContextData(), CandidateContext.class);
@@ -1000,37 +1172,6 @@ public class InterviewSessionService {
                 .createdAt(session.getCreatedAt())
                 .rounds(roundResponses)
                 .build();
-    }
-
-    private int computeTargetQuestionCount(RoundType roundType, int durationMinutes, int roundCount) {
-        int effectivePerRoundMinutes = Math.max(10, durationMinutes / Math.max(1, roundCount));
-        if (roundType == RoundType.CODING) {
-            if (effectivePerRoundMinutes <= 20) return 1;
-            if (effectivePerRoundMinutes <= 60) return 2;
-            return 3;
-        }
-        if (effectivePerRoundMinutes <= 20) return 3;
-        if (effectivePerRoundMinutes <= 35) return 4;
-        if (effectivePerRoundMinutes <= 50) return 5;
-        return 6;
-    }
-
-    private void completeSessionOnExpiry(InterviewSession session, List<InterviewRound> rounds) {
-        LocalDateTime now = LocalDateTime.now();
-        for (InterviewRound r : rounds) {
-            if (r.getStatus() == RoundStatus.IN_PROGRESS || r.getStatus() == RoundStatus.PENDING) {
-                r.setStatus(RoundStatus.COMPLETED);
-                if (r.getCompletedAt() == null) {
-                    r.setCompletedAt(now);
-                }
-                roundRepository.save(r);
-            }
-        }
-        session.setStatus(InterviewStatus.COMPLETED);
-        session.setCompletedAt(now);
-        session.setPausedAt(null);
-        sessionRepository.save(session);
-        reportGenerationService.generateReport(session);
     }
 
 }

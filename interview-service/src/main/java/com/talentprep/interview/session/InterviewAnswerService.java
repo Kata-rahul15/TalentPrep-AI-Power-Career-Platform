@@ -56,6 +56,15 @@ public class InterviewAnswerService {
             InterviewQuestion question,
             SubmitAnswerRequest request,
             UUID sessionId) {
+        return saveAnswerAndRegisterTasks(question, request, sessionId, true);
+    }
+
+    @Transactional
+    public AnswerSubmissionResult saveAnswerAndRegisterTasks(
+            InterviewQuestion question,
+            SubmitAnswerRequest request,
+            UUID sessionId,
+            boolean shouldPrepareNextMain) {
 
         String clientRequestId = request.getClientRequestId();
 
@@ -113,7 +122,7 @@ public class InterviewAnswerService {
         followUpTask = taskRepository.save(followUpTask);
 
         AsyncInterviewTask preparationTask = null;
-        if (!Boolean.TRUE.equals(question.getIsFollowUp())) {
+        if (!Boolean.TRUE.equals(question.getIsFollowUp()) && shouldPrepareNextMain) {
             preparationTask = AsyncInterviewTask.builder()
                     .sessionId(sessionId)
                     .answerId(answer.getId())

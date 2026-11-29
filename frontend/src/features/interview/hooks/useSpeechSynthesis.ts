@@ -1,10 +1,24 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 
+export interface SpeechSpeakOptions {
+  forceRepeat?: boolean
+  onEnd?: () => void
+  onError?: () => void
+  onTimeout?: () => void
+}
+
 export interface UseSpeechSynthesisResult {
-  speak: (text: string, questionId?: string, forceRepeat?: boolean, onEndCallback?: () => void) => void
+  speak: (
+    text: string,
+    questionId?: string,
+    forceRepeatOrOptions?: boolean | SpeechSpeakOptions,
+    onEndCallback?: () => void,
+    options?: Omit<SpeechSpeakOptions, 'forceRepeat' | 'onEnd'>
+  ) => void
   cancel: () => void
   replay: (text: string, questionId?: string) => void
   unlockAudio: () => void
+  markSpoken: (id: string) => void
   isSpeaking: boolean
   isSupported: boolean
   lastSpokenQuestionId: string | null
@@ -15,6 +29,8 @@ interface SpeechQueueItem {
   text: string
   onStart?: () => void
   onEnd?: () => void
+  onError?: () => void
+  onTimeout?: () => void
 }
 
 /**
@@ -23,17 +39,11 @@ interface SpeechQueueItem {
 function cleanTextForSpeech(rawText: string): string {
   if (!rawText) return ''
   return rawText
-    // Replace code blocks with a brief natural phrasing
     .replace(/```[a-zA-Z0-9]*\n?([\s\S]*?)```/g, 'Refer to the code displayed on your screen.')
-    // Remove inline backticks
     .replace(/`([^`]+)`/g, '$1')
-    // Remove markdown bold/italics
     .replace(/(\*\*|\*|__|_)(.*?)\1/g, '$2')
-    // Remove markdown links [text](url) -> text
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    // Remove bullet points / markdown headers
     .replace(/^[#*>-]\s+/gm, '')
-    // Normalize excessive whitespace & newlines to a natural pause
     .replace(/\n+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim()
@@ -50,12 +60,17 @@ export function useSpeechSynthesis(
   const onStartRef = useRef(onStart)
   const fallbackTimeoutRef = useRef<number | null>(null)
 
-  // Internal FIFO speech queue
+  // Distinct utterance lifecycle tracking sets
   const queueRef = useRef<SpeechQueueItem[]>([])
+  const queuedIdsRef = useRef<Set<string>>(new Set())
+  const activeIdRef = useRef<string | null>(null)
+  const completedIdsRef = useRef<Set<string>>(new Set())
+  const cancelledIdsRef = useRef<Set<string>>(new Set())
+  const failedIdsRef = useRef<Set<string>>(new Set())
   const isProcessingQueueRef = useRef(false)
-  const spokenIdsRef = useRef<Set<string>>(new Set())
   const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null)
   const voicesRef = useRef<SpeechSynthesisVoice[]>([])
+  const processNextInQueueRef = useRef<() => void>(() => {})
 
   useEffect(() => {
     onEndRef.current = onEnd
@@ -64,7 +79,6 @@ export function useSpeechSynthesis(
 
   const isSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
 
-  // Populate voices
   const populateVoices = useCallback(() => {
     if (!isSupported) return
     try {
@@ -77,12 +91,15 @@ export function useSpeechSynthesis(
     }
   }, [isSupported])
 
-  // Select best available professional female English voice consistently
   const getPreferredVoice = useCallback((): SpeechSynthesisVoice | null => {
-    const voices = voicesRef.current.length > 0 ? voicesRef.current : (isSupported ? window.speechSynthesis.getVoices() : [])
+    const voices =
+      voicesRef.current.length > 0
+        ? voicesRef.current
+        : isSupported
+          ? window.speechSynthesis.getVoices()
+          : []
     if (!voices || voices.length === 0) return null
 
-    // 1. Prioritize natural, professional female English voices
     const preferredFemaleVoice = voices.find(
       (v) =>
         v.lang.startsWith('en') &&
@@ -99,32 +116,33 @@ export function useSpeechSynthesis(
     )
     if (preferredFemaleVoice) return preferredFemaleVoice
 
-    // 2. Fall back to natural/premium English voices
-    return (
-      voices.find(
-        (v) =>
-          v.lang.startsWith('en') &&
-          (v.name.includes('Google') ||
-            v.name.includes('Natural') ||
-            v.name.includes('Premium') ||
-            v.lang === 'en-US' ||
-            v.lang === 'en-GB' ||
-            v.lang === 'en-IN')
-      ) ||
-      voices.find((v) => v.lang.startsWith('en')) ||
-      voices[0] ||
-      null
+    const englishFemaleHeuristic = voices.find(
+      (v) => v.lang.startsWith('en') && /female|woman|girl|natural|aria|libby|sonia/i.test(v.name)
     )
+    if (englishFemaleHeuristic) return englishFemaleHeuristic
+
+    return voices.find((v) => v.lang.startsWith('en-US')) || voices.find((v) => v.lang.startsWith('en')) || voices[0]
   }, [isSupported])
 
-  // Cancel all ongoing and queued speech
+  // Cancel all ongoing and queued speech and suppress normal completion callbacks
   const cancel = useCallback(() => {
     if (fallbackTimeoutRef.current !== null) {
       window.clearTimeout(fallbackTimeoutRef.current)
       fallbackTimeoutRef.current = null
     }
 
+    if (activeIdRef.current) {
+      cancelledIdsRef.current.add(activeIdRef.current)
+    }
+    queueRef.current.forEach((item) => {
+      if (item.id) {
+        cancelledIdsRef.current.add(item.id)
+      }
+    })
+
     queueRef.current = []
+    queuedIdsRef.current.clear()
+    activeIdRef.current = null
     isProcessingQueueRef.current = false
     activeUtteranceRef.current = null
 
@@ -138,10 +156,17 @@ export function useSpeechSynthesis(
     setIsSpeaking(false)
   }, [isSupported])
 
-  // Process next item in the speech queue
+  const markSpoken = useCallback((id: string) => {
+    if (!id) return
+    completedIdsRef.current.add(id)
+    setLastSpokenQuestionId(id)
+  }, [])
+
   const processNextInQueue = useCallback(() => {
     if (!isSupported) {
       queueRef.current = []
+      queuedIdsRef.current.clear()
+      activeIdRef.current = null
       isProcessingQueueRef.current = false
       setIsSpeaking(false)
       onEndRef.current?.()
@@ -151,6 +176,7 @@ export function useSpeechSynthesis(
     if (queueRef.current.length === 0) {
       isProcessingQueueRef.current = false
       activeUtteranceRef.current = null
+      activeIdRef.current = null
       setIsSpeaking(false)
       if (fallbackTimeoutRef.current !== null) {
         window.clearTimeout(fallbackTimeoutRef.current)
@@ -165,14 +191,13 @@ export function useSpeechSynthesis(
     const spokenText = cleanTextForSpeech(currentItem.text)
 
     if (!spokenText) {
-      // Nothing to speak, advance queue
+      queuedIdsRef.current.delete(currentItem.id)
       queueRef.current.shift()
-      processNextInQueue()
+      processNextInQueueRef.current()
       return
     }
 
     try {
-      // Resume if browser synthesis is paused
       if (window.speechSynthesis.paused) {
         window.speechSynthesis.resume()
       }
@@ -187,7 +212,33 @@ export function useSpeechSynthesis(
         utterance.voice = voice
       }
 
+      activeIdRef.current = currentItem.id
+      queuedIdsRef.current.delete(currentItem.id)
+      cancelledIdsRef.current.delete(currentItem.id)
+      failedIdsRef.current.delete(currentItem.id)
+
+      let settled = false
+      const settleCleanup = () => {
+        if (settled) return false
+        settled = true
+        if (fallbackTimeoutRef.current !== null) {
+          window.clearTimeout(fallbackTimeoutRef.current)
+          fallbackTimeoutRef.current = null
+        }
+        if (activeUtteranceRef.current === utterance) {
+          activeUtteranceRef.current = null
+        }
+        if (activeIdRef.current === currentItem.id) {
+          activeIdRef.current = null
+        }
+        if (queueRef.current.length > 0 && queueRef.current[0].id === currentItem.id) {
+          queueRef.current.shift()
+        }
+        return true
+      }
+
       utterance.onstart = () => {
+        if (activeUtteranceRef.current !== utterance) return
         setIsSpeaking(true)
         if (currentItem.id) {
           setLastSpokenQuestionId(currentItem.id)
@@ -197,56 +248,74 @@ export function useSpeechSynthesis(
       }
 
       utterance.onend = () => {
-        // Ignore completion events for utterances invalidated by cancel/replay.
-        if (activeUtteranceRef.current !== utterance) return
-        if (fallbackTimeoutRef.current !== null) {
-          window.clearTimeout(fallbackTimeoutRef.current)
-          fallbackTimeoutRef.current = null
+        if (activeUtteranceRef.current !== utterance || cancelledIdsRef.current.has(currentItem.id)) {
+          return
+        }
+        if (!settleCleanup()) return
+        if (currentItem.id) {
+          completedIdsRef.current.add(currentItem.id)
         }
         currentItem.onEnd?.()
-        queueRef.current.shift()
-        // Seamlessly advance to the next queued item (e.g. Greeting -> Question 1)
-        processNextInQueue()
+        processNextInQueueRef.current()
       }
 
       utterance.onerror = (e) => {
-        // cancel() invalidates the active utterance before browser cancellation callbacks fire.
-        if (activeUtteranceRef.current !== utterance) return
-        console.warn('[useSpeechSynthesis] utterance.onerror:', e)
-        if (fallbackTimeoutRef.current !== null) {
-          window.clearTimeout(fallbackTimeoutRef.current)
-          fallbackTimeoutRef.current = null
+        if (activeUtteranceRef.current !== utterance || cancelledIdsRef.current.has(currentItem.id)) {
+          return
         }
-        currentItem.onEnd?.()
-        queueRef.current.shift()
-        processNextInQueue()
+        console.warn('[useSpeechSynthesis] utterance.onerror:', e)
+        if (!settleCleanup()) return
+        if (currentItem.id) {
+          failedIdsRef.current.add(currentItem.id)
+        }
+        setIsSpeaking(false)
+        currentItem.onError?.()
+        processNextInQueueRef.current()
       }
 
-      // Keep active reference to prevent Chromium garbage collection of utterance
       activeUtteranceRef.current = utterance
 
-      // Safety fallback timer: prevents conversation freezing if browser silently drops utterance
+      // Safety fallback watchdog: clears stuck utterance and reports explicit timeout WITHOUT calling onEnd
       const estimatedDurationMs = Math.max(4000, (spokenText.length / 14) * 1000)
       fallbackTimeoutRef.current = window.setTimeout(() => {
-        if (activeUtteranceRef.current !== utterance) return
-        console.warn('[useSpeechSynthesis] Speech watchdog triggered; releasing stalled utterance and advancing queue')
-        activeUtteranceRef.current = null
-        try { window.speechSynthesis.cancel() } catch {}
-        if (queueRef.current.length > 0 && queueRef.current[0].id === currentItem.id) {
-          queueRef.current.shift()
+        if (activeUtteranceRef.current !== utterance || cancelledIdsRef.current.has(currentItem.id)) {
+          return
         }
-        processNextInQueue()
+        console.warn('[useSpeechSynthesis] Speech watchdog triggered; terminating stalled utterance without firing onEnd')
+        if (!settleCleanup()) return
+        if (currentItem.id) {
+          failedIdsRef.current.add(currentItem.id)
+        }
+        setIsSpeaking(false)
+        try {
+          window.speechSynthesis.cancel()
+        } catch {
+          // Ignore cancellation errors
+        }
+        currentItem.onTimeout?.()
+        processNextInQueueRef.current()
       }, estimatedDurationMs + 8000)
 
       window.speechSynthesis.speak(utterance)
     } catch (err) {
       console.warn('[useSpeechSynthesis] speak error:', err)
+      if (currentItem.id) {
+        failedIdsRef.current.add(currentItem.id)
+      }
+      queuedIdsRef.current.delete(currentItem.id)
+      activeIdRef.current = null
+      activeUtteranceRef.current = null
       queueRef.current.shift()
-      processNextInQueue()
+      setIsSpeaking(false)
+      currentItem.onError?.()
+      processNextInQueueRef.current()
     }
   }, [isSupported, getPreferredVoice])
 
-  // Explicit audio unlock trigger for browser autoplay policies
+  useEffect(() => {
+    processNextInQueueRef.current = processNextInQueue
+  }, [processNextInQueue])
+
   const unlockAudio = useCallback(() => {
     if (!isSupported) return
     try {
@@ -259,47 +328,70 @@ export function useSpeechSynthesis(
     }
   }, [isSupported, populateVoices])
 
-  // Enqueue a spoken message with optional completion callback
   const speak = useCallback(
-    (text: string, questionId?: string, forceRepeat = false, onEndCallback?: () => void) => {
+    (
+      text: string,
+      questionId?: string,
+      forceRepeatOrOptions: boolean | SpeechSpeakOptions = false,
+      onEndCallback?: () => void,
+      extraOptions?: Omit<SpeechSpeakOptions, 'forceRepeat' | 'onEnd'>
+    ) => {
+      const opts: SpeechSpeakOptions =
+        typeof forceRepeatOrOptions === 'object'
+          ? forceRepeatOrOptions
+          : {
+            forceRepeat: forceRepeatOrOptions,
+            onEnd: onEndCallback,
+            onError: extraOptions?.onError,
+            onTimeout: extraOptions?.onTimeout,
+          }
+
+      const forceRepeat = Boolean(opts.forceRepeat)
+      const resolvedOnEnd = opts.onEnd
+      const resolvedOnError = opts.onError
+      const resolvedOnTimeout = opts.onTimeout
+
       if (!isSupported) {
-        onEndCallback?.()
+        resolvedOnEnd?.()
         onEndRef.current?.()
         return
       }
 
       const msgId = questionId || text.trim()
 
-      // Deduplicate: prevent speaking identical message repeatedly unless forced
-      if (msgId && spokenIdsRef.current.has(msgId) && !forceRepeat) {
-        onEndCallback?.()
-        return
-      }
-
-      if (msgId) {
-        spokenIdsRef.current.add(msgId)
+      // Duplicate ID suppression: ignore repeat request unless explicitly forced.
+      // Never invoke onEnd here synchronously when item is already queued or playing.
+      if (msgId && !forceRepeat) {
+        if (
+          completedIdsRef.current.has(msgId) ||
+          queuedIdsRef.current.has(msgId) ||
+          activeIdRef.current === msgId
+        ) {
+          return
+        }
       }
 
       if (!text || text.trim() === '') {
-        onEndCallback?.()
+        if (msgId) completedIdsRef.current.add(msgId)
+        resolvedOnEnd?.()
         onEndRef.current?.()
         return
       }
 
-      // Check if message is already in queue
-      const isAlreadyQueued = queueRef.current.some((item) => item.id === msgId)
-      if (isAlreadyQueued && !forceRepeat) {
-        return
+      if (msgId) {
+        cancelledIdsRef.current.delete(msgId)
+        failedIdsRef.current.delete(msgId)
+        queuedIdsRef.current.add(msgId)
       }
 
-      // Enqueue speech item
       queueRef.current.push({
         id: msgId,
         text,
-        onEnd: onEndCallback,
+        onEnd: resolvedOnEnd,
+        onError: resolvedOnError,
+        onTimeout: resolvedOnTimeout,
       })
 
-      // If not currently processing queue, start immediately
       if (!isProcessingQueueRef.current) {
         processNextInQueue()
       }
@@ -310,12 +402,11 @@ export function useSpeechSynthesis(
   const replay = useCallback(
     (text: string, questionId?: string) => {
       cancel()
-      speak(text, questionId, true)
+      speak(text, questionId, { forceRepeat: true })
     },
     [cancel, speak]
   )
 
-  // Initialize voices and listen for dynamic voice list availability in Chromium
   useEffect(() => {
     if (!isSupported) return
     populateVoices()
@@ -327,7 +418,9 @@ export function useSpeechSynthesis(
     window.speechSynthesis.addEventListener('voiceschanged', handleVoicesChanged)
     try {
       window.speechSynthesis.onvoiceschanged = handleVoicesChanged
-    } catch {}
+    } catch {
+      // Ignore handler registration error
+    }
 
     return () => {
       window.speechSynthesis.removeEventListener('voiceschanged', handleVoicesChanged)
@@ -335,7 +428,9 @@ export function useSpeechSynthesis(
         if (window.speechSynthesis.onvoiceschanged === handleVoicesChanged) {
           window.speechSynthesis.onvoiceschanged = null
         }
-      } catch {}
+      } catch {
+        // Ignore handler cleanup error
+      }
       if (fallbackTimeoutRef.current !== null) {
         window.clearTimeout(fallbackTimeoutRef.current)
       }
@@ -352,6 +447,7 @@ export function useSpeechSynthesis(
     cancel,
     replay,
     unlockAudio,
+    markSpoken,
     isSpeaking,
     isSupported,
     lastSpokenQuestionId,

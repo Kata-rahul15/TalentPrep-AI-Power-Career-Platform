@@ -1,5 +1,6 @@
 package com.talentprep.interview.dto.response;
 
+import com.talentprep.interview.entity.enums.QuestionStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -27,10 +28,14 @@ public class InterviewTranscriptResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class TranscriptItem {
+        private UUID questionId;
         private Integer roundOrder;
         private String roundType;
         private Integer questionOrder;
         private String questionText;
+        private String questionCategory;
+        private Boolean isFollowUp;
+        private QuestionStatus status;
         private String answerText;
         private Integer score;
         private String feedback;

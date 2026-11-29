@@ -63,14 +63,8 @@ public class InterviewWebSocketController {
     private void process(UUID sessionId, InterviewCommand command, InterviewPrincipal user) {
         try {
             switch (command.type()) {
-                case START_INTERVIEW -> {
-                    InterviewQuestionResponse question = sessionService.startSession(sessionId, user.userId());
-                    send(user, InterviewEvent.of(command.commandId(), "INTERVIEW_STARTED", sessionId, question));
-                }
-                case NEXT_QUESTION -> {
-                    InterviewQuestionResponse question = sessionService.getNextQuestion(sessionId, user.userId());
-                    send(user, InterviewEvent.of(command.commandId(), question == null ? "NO_MORE_QUESTIONS" : "QUESTION_GENERATED", sessionId, question));
-                }
+                case START_INTERVIEW -> sessionService.startSession(sessionId, user.userId());
+                case NEXT_QUESTION -> sessionService.getNextQuestion(sessionId, user.userId());
                 case SUBMIT_ANSWER -> {
                     if (command.questionId() == null) {
                         send(user, InterviewEvent.error(command.commandId(), sessionId, "QUESTION_ID_REQUIRED", "questionId is required"));
@@ -82,8 +76,7 @@ public class InterviewWebSocketController {
                             .answerText(command.answerText())
                             .timeTakenSeconds(command.timeTakenSeconds())
                             .build();
-                    var ack = sessionService.submitAnswer(sessionId, request, user.userId());
-                    send(user, InterviewEvent.of(command.commandId(), "ANSWER_RECEIVED", sessionId, ack));
+                    sessionService.submitAnswer(sessionId, request, user.userId());
                 }
                 case PAUSE_INTERVIEW -> {
                     lifecycleService.pauseSession(sessionId, user.userId());
@@ -101,10 +94,7 @@ public class InterviewWebSocketController {
                     lifecycleService.skipQuestion(sessionId, command.questionId(), user.userId());
                     send(user, InterviewEvent.of(command.commandId(), "QUESTION_SKIPPED", sessionId, command.questionId()));
                 }
-                case END_INTERVIEW -> {
-                    var report = lifecycleService.endSessionEarly(sessionId, user.userId());
-                    send(user, InterviewEvent.of(command.commandId(), "INTERVIEW_COMPLETED", sessionId, report));
-                }
+                case END_INTERVIEW -> lifecycleService.endSessionEarly(sessionId, user.userId());
             }
         } catch (Exception ex) {
             log.warn("WebSocket interview command {} failed for session {} and user {}: {}",
