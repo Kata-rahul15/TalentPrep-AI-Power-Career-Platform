@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import { Upload, FileText, X, CheckCircle2, AlertCircle } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { cn } from '@/shared/utils/utils'
 
 const ACCEPTED_TYPES = ['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']
 const ACCEPTED_EXTENSIONS = ['.pdf', '.docx']

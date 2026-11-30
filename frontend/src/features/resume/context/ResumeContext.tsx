@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react'
-import { resumeApi } from '../api/resumeApi'
+import { resumeApi } from '../services/resumeApi'
 import type { UploadResumeResponse } from '../types/resume.types'
 
 const STORAGE_KEY = 'talentprep_selected_resume_id'

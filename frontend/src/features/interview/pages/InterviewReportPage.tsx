@@ -16,7 +16,7 @@ import {
 import { useInterviewReport, useInterviewSession } from '../hooks/useInterview'
 import ScoreRing from '@/features/resume/components/ScoreRing'
 import { formatRoundTitle } from '../utils/interviewFormatters'
-import { getErrorMessage } from '@/services/authService'
+import { getErrorMessage } from '@/core/auth/authService'
 
 export default function InterviewReportPage() {
   const { sessionId } = useParams<{ sessionId: string }>()

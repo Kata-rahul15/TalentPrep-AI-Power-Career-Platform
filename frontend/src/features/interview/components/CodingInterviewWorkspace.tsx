@@ -33,7 +33,7 @@ import type {
   InterviewSessionResponse,
 } from '../types/interview.types'
 import { parseCodingQuestion, safeString } from '../utils/codingProblemParser'
-import { cn } from '@/lib/utils'
+import { cn } from '@/shared/utils/utils'
 
 export interface CodingInterviewWorkspaceProps {
   question: InterviewQuestionResponse

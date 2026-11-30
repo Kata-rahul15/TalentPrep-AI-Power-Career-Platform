@@ -8,7 +8,7 @@ import {
   useRunCode,
   useSubmitCode,
 } from '../hooks/useInterview'
-import { interviewApi } from '../api/interviewApi'
+import { interviewApi } from '../services/interviewApi'
 import { useInterviewWebSocket } from '../hooks/useInterviewWebSocket'
 import type {
   AnswerEvaluationResponseDto,
@@ -23,7 +23,7 @@ import type {
 } from '../types/interview.types'
 import { InterviewSessionProvider } from '../context/InterviewSessionContext'
 import { useInterviewSessionContext } from '../hooks/useInterviewSessionContext'
-import { useAuth, getErrorMessage } from '@/services/authService'
+import { useAuth, getErrorMessage } from '@/core/auth/authService'
 import { formatRoundTitle } from '../utils/interviewFormatters'
 
 // New Video Interview Room Components

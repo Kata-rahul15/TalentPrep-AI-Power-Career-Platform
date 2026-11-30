@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useAuth } from '@/services/authService'
+import { useAuth } from '@/core/auth/authService'
 import { InterviewWebSocketClient } from '../services/interviewWebSocketService'
 import type {
   InterviewCommandPayload,

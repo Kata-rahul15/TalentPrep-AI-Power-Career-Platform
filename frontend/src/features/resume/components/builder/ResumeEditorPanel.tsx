@@ -11,7 +11,7 @@ import ProjectsEditor from './ProjectsEditor'
 import CertificationsEditor from './CertificationsEditor'
 import AchievementsEditor from './AchievementsEditor'
 import CustomSectionEditor from './CustomSectionEditor'
-import { cn } from '@/lib/utils'
+import { cn } from '@/shared/utils/utils'
 
 interface Props {
   activeSection: ResumeSectionKey

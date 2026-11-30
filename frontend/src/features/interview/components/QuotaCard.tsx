@@ -1,6 +1,6 @@
 import { Zap, AlertTriangle, CheckCircle2 } from 'lucide-react'
 import type { PlanType } from '../types/interview.types'
-import { cn } from '@/lib/utils'
+import { cn } from '@/shared/utils/utils'
 
 interface QuotaCardProps {
   planType?: PlanType

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import type { ResumeBuilderData } from '../../types/builder.types'
 import TemplateRenderer from '../../templates/TemplateRenderer'
 import { ZoomIn, ZoomOut, Maximize2, RotateCcw, ArrowLeft, X } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { cn } from '@/shared/utils/utils'
 
 interface Props {
   data: ResumeBuilderData

@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 
 import { useResumeChat } from '../hooks/useResume'
-import { cn } from '@/lib/utils'
+import { cn } from '@/shared/utils/utils'
 
 const SUGGESTED_PROMPTS = [
   'Summarize my resume.',

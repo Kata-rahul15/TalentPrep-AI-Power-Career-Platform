@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Pause, Play, FastForward, LogOut, AlertCircle, X } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { cn } from '@/shared/utils/utils'
 
 interface SessionControlBarProps {
   isPaused: boolean

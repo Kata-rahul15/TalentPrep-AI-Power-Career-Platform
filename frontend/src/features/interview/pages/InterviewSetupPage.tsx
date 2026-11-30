@@ -25,7 +25,7 @@ import type {
   InterviewInteractionMode,
   RoundType,
 } from '../types/interview.types'
-import { getErrorMessage } from '@/services/authService'
+import { getErrorMessage } from '@/core/auth/authService'
 
 const SUPPORTED_INTERVIEW_TYPES: RoundType[] = [
   'TECHNICAL',

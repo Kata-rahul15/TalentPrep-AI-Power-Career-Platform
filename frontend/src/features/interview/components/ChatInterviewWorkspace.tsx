@@ -10,7 +10,7 @@ import {
   CornerDownRight,
 } from 'lucide-react'
 import type { InterviewQuestionResponse } from '../types/interview.types'
-import { interviewApi } from '../api/interviewApi'
+import { interviewApi } from '../services/interviewApi'
 import { formatRoundTitle } from '../utils/interviewFormatters'
 
 export interface ChatMessage {

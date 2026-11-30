@@ -17,7 +17,7 @@ import {
   DEFAULT_EMPTY_RESUME,
 } from '../../types/builder.types'
 import { convertResumeDetailsToBuilderData } from '../../utils/builderUtils'
-import { resumeApi } from '../../api/resumeApi'
+import { resumeApi } from '../../services/resumeApi'
 
 interface Props {
   isOpen: boolean

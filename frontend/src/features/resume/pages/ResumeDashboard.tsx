@@ -21,7 +21,7 @@ import { useResume, useResumes, useResumeEvaluation, useResumeOverview, useResum
 import { useResumeContext } from '../context/ResumeContext'
 import { ScoreRingContainer } from '../components/ScoreRing'
 import { SkeletonResumeOverview } from '../components/ResumeSkeletons'
-import { resumeApi } from '../api/resumeApi'
+import { resumeApi } from '../services/resumeApi'
 
 function formatDate(iso: string) {
   if (!iso) return 'Recently'

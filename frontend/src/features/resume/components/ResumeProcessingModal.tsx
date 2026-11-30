@@ -15,10 +15,10 @@ import {
   Layers,
 } from 'lucide-react'
 import { useResumeContext } from '../context/ResumeContext'
-import { resumeApi } from '../api/resumeApi'
+import { resumeApi } from '../services/resumeApi'
 import { useQueryClient } from '@tanstack/react-query'
 import { resumeKeys } from '../hooks/useResume'
-import { cn } from '@/lib/utils'
+import { cn } from '@/shared/utils/utils'
 
 const POLLING_INTERVAL_MS = 2500
 const TIMEOUT_DURATION_MS = 3 * 60 * 1000 // 3 minutes

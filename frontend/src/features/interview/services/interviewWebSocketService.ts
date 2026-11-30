@@ -1,7 +1,7 @@
 import { Client, type IFrame, type IMessage, type StompSubscription } from '@stomp/stompjs'
-import { API } from '@/config/api'
-import { csrfManager } from '@/api/csrfManager'
-import { refreshAuthSession } from '@/api/apiClient'
+import { API } from '@/core/config/api'
+import { csrfManager } from '@/core/api/csrfManager'
+import { refreshAuthSession } from '@/core/api/apiClient'
 import type {
   InterviewCommandPayload,
   InterviewEvent,

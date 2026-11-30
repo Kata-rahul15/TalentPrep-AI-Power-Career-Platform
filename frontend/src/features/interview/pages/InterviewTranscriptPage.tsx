@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { useInterviewTranscript, useInterviewSession } from '../hooks/useInterview'
 import { formatRoundTitle } from '../utils/interviewFormatters'
-import { getErrorMessage } from '@/services/authService'
+import { getErrorMessage } from '@/core/auth/authService'
 
 export default function InterviewTranscriptPage() {
   const { sessionId } = useParams<{ sessionId: string }>()

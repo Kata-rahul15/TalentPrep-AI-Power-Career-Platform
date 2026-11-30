@@ -20,10 +20,10 @@ import ResumeCreationModal from '../components/builder/ResumeCreationModal'
 import ResumeTemplateGalleryModal from '../components/builder/ResumeTemplateGalleryModal'
 import AIImproveModal from '../components/builder/AIImproveModal'
 import { SkeletonResumeBuilder } from '../components/ResumeSkeletons'
-import { resumeApi } from '../api/resumeApi'
+import { resumeApi } from '../services/resumeApi'
 import { useResumeContext } from '../context/ResumeContext'
 import { downloadResumePdf } from '../utils/pdfExport'
-import { cn } from '@/lib/utils'
+import { cn } from '@/shared/utils/utils'
 
 function getStorageKey(resumeId?: string | null): string {
   return resumeId ? `talentprep_resume_builder_draft_${resumeId}` : 'talentprep_resume_builder_draft_default'

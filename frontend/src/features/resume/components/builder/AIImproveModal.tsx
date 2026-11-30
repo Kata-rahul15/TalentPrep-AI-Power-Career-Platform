@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Sparkles, Check, X, RefreshCw, AlertCircle, Edit2 } from 'lucide-react'
-import { resumeApi } from '../../api/resumeApi'
+import { resumeApi } from '../../services/resumeApi'
 
 interface Props {
   isOpen: boolean

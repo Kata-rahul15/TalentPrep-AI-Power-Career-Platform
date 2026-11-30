@@ -4,9 +4,9 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 
-import { resumeApi } from '../api/resumeApi'
+import { resumeApi } from '../services/resumeApi'
 import { useResumeContext } from '../context/ResumeContext'
-import { getErrorMessage } from '@/api/apiClient'
+import { getErrorMessage } from '@/core/api/apiClient'
 
 import type {
   ChatMessage,

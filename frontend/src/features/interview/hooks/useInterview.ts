@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { interviewApi } from '../api/interviewApi'
+import { interviewApi } from '../services/interviewApi'
 import type {
   CreateInterviewRequest,
   SubmitAnswerRequest,

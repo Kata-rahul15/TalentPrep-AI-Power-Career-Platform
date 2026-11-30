@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react'
 import type { InterviewRoundResponse } from '../types/interview.types'
-import { cn } from '@/lib/utils'
+import { cn } from '@/shared/utils/utils'
 import { formatRoundTitle } from '../utils/interviewFormatters'
 
 interface RoundProgressStepperProps {

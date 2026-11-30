@@ -1,5 +1,17 @@
 # Changelog - TalentForgeAI (Frontend)
 
+## [2026-11-29] - Structural Feature-Oriented Refactoring (Zero Logic Changes)
+
+### Changed
+- Reorganized `src/` into a feature-oriented layered structure (`src/app/`, `src/core/`, `src/features/`, `src/shared/`, `src/styles/`, keeping `src/assets/` and `public/` unchanged):
+  - `src/app/`: `App.tsx` and `router/AppRoutes.tsx`.
+  - `src/core/`: `api/apiClient.ts`, `api/csrfManager.ts`, `auth/authService.tsx`, `config/api.ts`, `health/healthService.ts`, `health/useServiceReadiness.ts`.
+  - `src/features/`: Separated `auth/`, `career-agent/`, `home/`, `jobs/`, `landing/`, and `profile/` alongside `interview/` and `resume/`, and standardized feature API clients under `services/` (`services/resumeApi.ts`, `services/interviewApi.ts`).
+  - `src/shared/`: Reusable `components/common/`, `components/layout/`, `pages/NotFound.tsx`, and `utils/utils.ts`.
+  - `src/styles/`: `index.css` and `App.css`.
+- Updated import paths only across affected files; zero implementation, API, styling, state, or behavior changes.
+- Updated `docs/FILE_STRUCTURE.md`, `docs/ARCHITECTURE.md`, and `PROJECT_CONTEXT.md` with the final structure and beginner navigation guide.
+
 ## [2026-11-29] - Interview Question Metadata Hiding & Career Agent Resume-Focused Prompts (UI-Only)
 
 ### Changed

@@ -19,7 +19,7 @@ import {
   ChevronDown,
   CheckCircle2,
 } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { cn } from '@/shared/utils/utils'
 
 interface Props {
   activeSection: ResumeSectionKey
