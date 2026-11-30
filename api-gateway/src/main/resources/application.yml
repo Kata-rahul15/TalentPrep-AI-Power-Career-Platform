@@ -62,3 +62,11 @@ csrf:
   cookie:
     secure: ${CSRF_COOKIE_SECURE:true}
     same-site: ${CSRF_COOKIE_SAME_SITE:None}
+
+wakeup:
+  connect-timeout-ms: ${WAKEUP_CONNECT_TIMEOUT_MS:5000}
+  response-timeout-ms: ${WAKEUP_RESPONSE_TIMEOUT_MS:15000}
+  max-monitoring-seconds: ${WAKEUP_MAX_MONITORING_SECONDS:540}
+  initial-retry-delay-ms: ${WAKEUP_INITIAL_RETRY_DELAY_MS:3000}
+  max-retry-delay-ms: ${WAKEUP_MAX_RETRY_DELAY_MS:15000}
+  jitter-ratio: ${WAKEUP_JITTER_RATIO:0.15}

@@ -117,6 +117,27 @@ class JwtAuthenticationFilterTest {
     }
 
     @Test
+    void testWakeupEndpointsBypassJwtAndStripIdentityHeaders() {
+        for (String publicPath : new String[]{"/api/system/wakeup", "/api/system/wakeup/status", "/health/ready"}) {
+            MockServerHttpRequest request = MockServerHttpRequest.get(publicPath)
+                    .header("X-Authenticated-User-Id", "spoofed-id")
+                    .build();
+            MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+            StepVerifier.create(filter.filter(exchange, filterChain)).verifyComplete();
+            verify(filterChain).filter(Mockito.argThat(ex ->
+                    ex.getRequest().getURI().getPath().equals(publicPath) &&
+                    ex.getRequest().getHeaders().getFirst("X-Authenticated-User-Id") == null));
+        }
+
+        // Only exact wakeup endpoints are public, not all of /api/system/**
+        MockServerHttpRequest otherSystemReq = MockServerHttpRequest.post("/api/system/other").build();
+        MockServerWebExchange otherExchange = MockServerWebExchange.from(otherSystemReq);
+        StepVerifier.create(filter.filter(otherExchange, filterChain)).verifyComplete();
+        assertEquals(HttpStatus.UNAUTHORIZED, otherExchange.getResponse().getStatusCode());
+    }
+
+    @Test
     void testOptionsPreflightDoesNotRequireJwt() {
         MockServerHttpRequest request = MockServerHttpRequest.options("/api/interviews")
                 .header("X-User-Id", "spoofed")

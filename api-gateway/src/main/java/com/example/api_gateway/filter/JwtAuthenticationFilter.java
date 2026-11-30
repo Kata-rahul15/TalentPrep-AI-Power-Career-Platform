@@ -29,9 +29,12 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     private static final String[] PUBLIC_PATHS = {
             "/api/auth/**",
             "/api/csrf",
+            "/api/system/wakeup",
+            "/api/system/wakeup/status",
             "/actuator/health",
             "/actuator/**",
-            "/health"
+            "/health",
+            "/health/ready"
     };
 
     private static final String[] IDENTITY_HEADERS = {

@@ -3,17 +3,20 @@ package com.example.api_gateway.config;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.csrf.CookieServerCsrfTokenRepository;
 import org.springframework.security.web.server.csrf.ServerCsrfTokenRequestAttributeHandler;
+import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatcher;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.reactive.CorsConfigurationSource;
 import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 @Configuration
 @EnableWebFluxSecurity
@@ -28,6 +31,9 @@ public class SecurityConfig {
     @Value("${csrf.cookie.same-site:None}")
     private String csrfCookieSameSite;
 
+    private static final Set<HttpMethod> CSRF_SAFE_METHODS =
+            Set.of(HttpMethod.GET, HttpMethod.HEAD, HttpMethod.TRACE, HttpMethod.OPTIONS);
+
     @Bean
     public SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http) {
         CookieServerCsrfTokenRepository csrfRepository = CookieServerCsrfTokenRepository.withHttpOnlyFalse();
@@ -35,17 +41,40 @@ public class SecurityConfig {
                 .secure(csrfCookieSecure)
                 .sameSite(csrfCookieSameSite));
         ServerCsrfTokenRequestAttributeHandler csrfRequestHandler = new ServerCsrfTokenRequestAttributeHandler();
+        ServerWebExchangeMatcher csrfProtectionMatcher = exchange -> {
+            HttpMethod method = exchange.getRequest().getMethod();
+            if (method == null || CSRF_SAFE_METHODS.contains(method)) {
+                return ServerWebExchangeMatcher.MatchResult.notMatch();
+            }
+            // Exempt only the exact idempotent wake-up endpoint; all other state-changing endpoints require CSRF.
+            String path = exchange.getRequest().getPath().value();
+            if (HttpMethod.POST.equals(method) && "/api/system/wakeup".equals(path)) {
+                return ServerWebExchangeMatcher.MatchResult.notMatch();
+            }
+            return ServerWebExchangeMatcher.MatchResult.match();
+        };
         return http
                 // JWT authentication and trusted identity propagation are performed by
                 // JwtAuthenticationFilter (GlobalFilter). CSRF is separately enforced here.
-                .csrf(csrf -> csrf.csrfTokenRepository(csrfRepository).csrfTokenRequestHandler(csrfRequestHandler))
+                .csrf(csrf -> csrf
+                        .csrfTokenRepository(csrfRepository)
+                        .csrfTokenRequestHandler(csrfRequestHandler)
+                        .requireCsrfProtectionMatcher(csrfProtectionMatcher))
                 .formLogin(ServerHttpSecurity.FormLoginSpec::disable)
                 .httpBasic(ServerHttpSecurity.HttpBasicSpec::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .authorizeExchange(exchanges -> exchanges
-                        .pathMatchers(org.springframework.http.HttpMethod.OPTIONS).permitAll()
-                        .pathMatchers("/api/auth/**", "/api/csrf", "/health", "/health/ready",
-                                "/actuator/health", "/actuator/**")
+                        .pathMatchers(HttpMethod.OPTIONS).permitAll()
+                        .pathMatchers(
+                                "/api/auth/**",
+                                "/api/csrf",
+                                "/api/system/wakeup",
+                                "/api/system/wakeup/status",
+                                "/health",
+                                "/health/ready",
+                                "/actuator/health",
+                                "/actuator/**"
+                        )
                         .permitAll()
                         .anyExchange().permitAll()
                 )

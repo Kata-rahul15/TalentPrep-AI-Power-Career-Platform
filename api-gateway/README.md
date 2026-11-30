@@ -67,7 +67,9 @@ The gateway exposes health endpoints for deployment checks and service warm-up w
 | Method | Endpoint | Purpose |
 |---|---|---|
 | `GET` | `/health` | Basic gateway health response |
-| `GET` | `/health/ready` | Checks readiness of Authentication-Service and Resume-RAG-Service |
+| `POST` | `/api/system/wakeup` | Starts or joins async wake-up monitoring for Auth, Resume, and Interview services |
+| `GET` | `/api/system/wakeup/status` | Read-only snapshot of independent service readiness states |
+| `GET` | `/health/ready` | Backward-compatible read-only readiness snapshot including Auth, Resume, and Interview |
 | `GET` | `/actuator/health` | Spring Boot Actuator health endpoint, if enabled |
 
 ### Readiness Flow
@@ -75,44 +77,18 @@ The gateway exposes health endpoints for deployment checks and service warm-up w
 ```text
 Frontend / Deployment
         |
-        v
-GET /health/ready
+        +--> POST /api/system/wakeup (returns promptly, starts/joins async loops)
         |
-        +--------------------------+
-        |                          |
-        v                          v
-Authentication-Service      Resume-RAG-Service
-/api/auth/health             /health
-        |                          |
-        v                          v
-  Check HTTP response         Check HTTP response
-        |                          |
-        +------------+-------------+
-                     |
-                     v
-              Combine Results
-                     |
-          +----------+----------+
-          |                     |
-          v                     v
-        READY                STARTING
-   Both services UP       One or both unavailable
+        +--> GET /api/system/wakeup/status  (or GET /health/ready, read-only)
+        |
+        +--------------------+--------------------+--------------------+
+        |                    |                    |                    |
+        v                    v                    v                    v
+  API Gateway         Authentication-Svc     Resume-RAG-Svc       Interview-Svc
+    /health            /api/auth/health         /health              /health
 ```
 
-Example response when both services respond successfully:
-
-```json
-{
-  "status": "READY",
-  "authService": "UP",
-  "resumeService": "UP",
-  "ready": true
-}
-```
-
-If either check fails or times out, the gateway reports `STARTING` and sets `ready` to `false`.
-
-The readiness checker uses WebClient and allows up to 30 seconds for each service check. It checks availability when `/health/ready` is requested; it does not continuously poll services in the background.
+Each downstream service is probed independently with a 5s connect timeout, 15s response timeout, bounded backoff (3s to 15s with jitter), and a 540s monitoring window. Services stop being probed as soon as they return 2xx (`READY`), and already-`READY` services are never reset.
 
 ---
 
