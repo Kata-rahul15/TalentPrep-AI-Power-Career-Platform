@@ -1,507 +1,185 @@
-# 🎯 TalentPrep — AI-Powered Career Platform
+# TalentPrep Frontend (`TalentForgeAI`)
 
-A modern career-preparation frontend built with **React, TypeScript, Vite, Tailwind CSS, and React Router**. TalentPrep provides a unified interface for account access, resume intelligence, AI-assisted career workflows, job discovery, and resume building.
+Single-page web application for the TalentPrep career preparation platform, built with React 19, TypeScript, Vite 8, Tailwind CSS v4, React Router, TanStack Query v5, Axios, STOMP.js, and Monaco Editor.
 
-The frontend communicates with the backend through a **single API Gateway base URL**, keeping authentication and resume APIs behind a consistent entry point.
+The frontend communicates exclusively with the [API Gateway](../api-gateway/README.md) using `HttpOnly` cookie sessions (`withCredentials: true`), double-submit CSRF tokens, and STOMP-over-WebSocket connections for live interview sessions.
 
----
+## Role in TalentPrep Architecture
 
-# 🚀 Features
+```mermaid
+flowchart LR
+    Browser["React 19 SPA (:5173)"]
+    Gateway["API Gateway (:8080)"]
+    Auth["Authentication-Service (:8081)"]
+    Resume["Resume-RAG-Service (:8082)"]
+    Interview["Interview-Service (:8083)"]
 
-## 🌐 Landing Page and Product Experience
-
-- Product landing page with hero section and calls to action
-- Feature and benefits sections
-- How-it-works and product-flow sections
-- AI Agent and job-search feature sections
-- Resume intelligence and resume-builder sections
-- FAQ, trust, testimonials, and CTA sections
-- Responsive navigation and footer
-
-The landing page describes the current resume and job-discovery capabilities. Treat any marketing copy as product presentation rather than proof that every advertised capability is implemented end-to-end.
-
----
-
-## 🔐 Authentication
-
-- Login and registration screens
-- Email OTP verification
-- Forgot-password and reset-password flows
-- Google OAuth2 login
-- GitHub OAuth2 login
-- OAuth callback handling
-- Authenticated profile retrieval and session restoration
-- Protected routes for authenticated pages
-- Guest-only route handling for login and registration
-- Terms and privacy consent UI
-
-Authentication requests are routed through the configured API Gateway URL.
-
----
-
-## 🟢 Service Readiness and Wake-Up Experience
-
-- Readiness checks before showing authentication entry screens
-- Service wake-up screen with gateway, authentication, and resume service status
-- Retry action and timeout/failure states
-- Network status toast
-- Loading states during session restoration and protected navigation
-
-The readiness UI is intended to handle backend services that may take time to start. The backend readiness endpoint remains responsible for reporting service availability; the frontend displays the result.
-
----
-
-## 📄 Resume Management
-
-- Resume upload for PDF and DOCX files
-- Upload progress and processing states
-- Resume processing modal
-- Resume dashboard
-- Resume details view
-- Resume evaluation and ATS-oriented insights
-- Resume download and management flows
-- Resume status handling for processing and failure
-
-The resume feature module includes a context and API layer for coordinating upload, selected-resume state, and resume data across pages.
-
----
-
-## 📝 Resume Builder
-
-- Structured resume editor
-- Personal information
-- Professional summary
-- Work experience
-- Education
-- Skills
-- Projects
-- Certifications
-- Achievements
-- Custom sections
-- Section ordering and visibility controls
-- Resume template gallery
-- Live resume preview
-- AI improvement modal
-- Undo/redo history
-- Draft recovery using browser local storage
-- Backend builder-data loading and saving
-- PDF export
-
-Available template components include Classic, Contemporary, Executive, Minimal, Modern, and Technical designs.
-
----
-
-## 💼 Job Discovery and Matching
-
-- Dedicated jobs page
-- AI Find Jobs for Me workflow
-- Manual job-search experience
-- Resume job-match page
-- Job-match results and related resume workflows
-
-The frontend builds API URLs from the shared gateway configuration. Personalized job selection, target-role generation, external job-provider requests, and Redis caching are backend responsibilities.
-
----
-
-## 🤖 AI Career Agent and Resume Chat
-
-- Dedicated AI Agent page
-- Resume chat interface
-- Agent-oriented conversation UI
-- Loading and response states for AI workflows
-
-The frontend provides the interaction layer; the backend agent and its configured tools determine the available actions and generated results.
-
----
-
-## 🎙️ AI Video Interview Studio
-
-- Pre-interview device setup: camera feed preview, microphone volume level meter (Web Audio API `AnalyserNode`), and speaker test chime
-- Hybrid virtual meeting room layout (35% left video section with digital human AI interviewer avatar and candidate webcam, 65% right interview workspace)
-- Curated practice tracks: Technical, System Design, Coding (embedded Monaco editor with multi-language switching), and HR (STAR methodology)
-- **Synchronized 4-Step Startup Sequence:**
-  - Order: Introductory greeting → spoken transition (*"Alright, let's get started with your interview."*) → first backend question → candidate listening
-  - Newly started interviews are protected against premature `IN_PROGRESS` transitions so the greeting is never skipped
-  - First backend question is staged (via WebSocket or REST reconciliation) until greeting and spoken transition complete
-  - Candidate microphone auto-listening is strictly suppressed during the greeting and transition window
-- **Camera Lifecycle & Resource Management:**
-  - Camera-off stops active video tracks (`MediaStreamTrack.stop()`), removes them from the stream, and retains an audio-only stream when audio remains available
-  - Camera-on requests a fresh video track via `navigator.mediaDevices.getUserMedia` and combines it with existing audio tracks
-  - Intended to release webcam hardware capture resources; physical laptop camera LED behavior is hardware/device-dependent and remains manually unverified
-- **Voice Synthesis & Recognition Reliability:**
-  - Client-side Web Speech API recognition with continuous and interim transcript streaming, auto-restart on user recording intent, manual editing, and typing fallback
-  - Browser TTS synthesis with sequential FIFO queue, speech stall watchdog timer, cancelled/replaced utterance callback guards (preventing cancellation from auto-triggering speech recognition), and preferred female English voice selection (subject to OS/browser voice availability)
-- **Interview Transcript Review:**
-  - In-app turn-by-turn dialogue log displaying prompts, responses, scores, evaluation feedback, and ideal model answers
-  - Print Transcript action has been removed (review is conducted in-app)
-  - Resume PDF download, template export (via `jspdf` / `html2canvas`), and resume printing remain completely functional and unaffected
-- **Testing Scope:** Automated mock tests verify video room layout, sequencing, and voice state transitions (25 mock tests pass). Live microphone hardware, STT/TTS audio acoustics, and physical camera LED status require manual device validation.
-
----
-
-## 👤 Profile and Account Pages
-
-- Home/dashboard page
-- Profile page
-- Settings route
-- Help Center and FAQ route
-- Privacy Policy
-- Terms and Conditions
-- Custom 404 page
-
----
-
-# 🏗️ Architecture
-
-```text
-                    TALENTPREP FRONTEND
-                  React + TypeScript + Vite
-                              |
-                              v
-                      React Router
-                              |
-              +---------------+----------------+
-              |               |                |
-              v               v                v
-        Public Pages     Auth Pages      Protected Pages
-        Landing / FAQ    Login / Signup  Home / Profile
-        Legal / Help     OTP / Reset     Jobs / AI Agent
-                                         Resume Module
-                                              |
-                       +----------------------+------------------+
-                       |                      |                  |
-                       v                      v                  v
-                 Resume Dashboard       Resume Builder      Resume Chat
-                 Upload / Details       Editor / Preview    AI interaction
-                 Evaluation / Match     Templates / PDF     Conversation UI
-                       |                      |                  |
-                       +----------------------+------------------+
-                                              |
-                                              v
-                                      Shared API Client
-                                              |
-                                              v
-                                       API Gateway URL
-                                              |
-                         +--------------------+-------------------+
-                         |                                        |
-                         v                                        v
-                Authentication APIs                       Resume APIs
-                Login / OAuth / OTP                       Upload / Analysis
-                Profile / Password                        RAG / Agent / Jobs
-                                                         Builder / Matching
+    Browser -->|"REST (Axios + CSRF + Cookies)"| Gateway
+    Browser -->|"WSS / WS (STOMP /ws/interviews)"| Gateway
+    Gateway --> Auth
+    Gateway --> Resume
+    Gateway --> Interview
 ```
 
----
+- **Single Entry Point (`src/core/config/api.ts`):** Derives `CSRF_URL` (`/api/csrf`), `AUTH_BASE_URL` (`/api/auth`), `RESUME_BASE_URL` (`/api/resumes`), `INTERVIEW_BASE_URL` (`/api/interviews`), and `INTERVIEW_WS_URL` (`/ws/interviews`) from `VITE_API_BASE_URL` (with optional `VITE_INTERVIEW_WS_URL` override).
+- **Gateway Security Integration (`src/core/api/apiClient.ts`, `csrfManager.ts`):**
+  - Strips any accidentally supplied identity or internal headers (`X-Authenticated-User-Id`, `X-User-Id`, `X-Internal-Service-Token`, etc.) before sending requests.
+  - Fetches and caches the CSRF token in memory from `GET /api/csrf` and attaches `X-XSRF-TOKEN` to `POST`, `PUT`, `PATCH`, and `DELETE` requests, with single-retry recovery on CSRF 403 rejections.
+  - Performs single-flight 401 token refresh via `POST /api/auth/refresh` and dispatches `auth-unauthorized` only on explicit authentication failures (`401`/`403`/`400`), preserving user state during transient `502`/`503`/`504` outages.
 
-# 🔄 Key User Flows
+## Implemented Features
 
-## 1. Login and Session Restoration
+### Authentication and Service Readiness
 
-```text
-User opens Login
-       |
-       v
-Service readiness check
-       |
-       v
-AuthProvider restores session
-       |
-       +--> Session exists --> Redirect to authenticated area
-       |
-       +--> No session --> Show login form
-                              |
-                              v
-                     Credentials or OAuth2
-                              |
-                              v
-                      Authentication API
-                              |
-                              v
-                    OAuth callback / profile
-                              |
-                              v
-                       Protected pages
-```
+- **Service Wake-Up (`ReadinessAuthGuard`, `ServiceWakeupScreen`, `healthService.ts`):** Before showing guest authentication screens, triggers `POST /api/system/wakeup` and polls `GET /api/system/wakeup/status` until `gateway`, `auth`, `resume`, and `interview` report `READY`.
+- **Auth Flows (`src/features/auth/`, `src/core/auth/authService.tsx`):** Registration (`/signup`), email OTP verification (`/verify-otp`), login (`/login`), forgot/reset password (`/forgot-password`, `/reset-password`), Google and GitHub OAuth2 callback handling (`/oauth/success`, `/oauth/callback`), session restoration via `GET /api/auth/profile`, and protected/public route guards.
 
-## 2. Resume Upload and Processing
+### Resume Intelligence and Resume Builder (`src/features/resume/`)
 
-```text
-Authenticated user
-       |
-       v
-Resume Upload page
-       |
-       v
-Select PDF or DOCX
-       |
-       v
-Upload through shared API configuration
-       |
-       v
-Backend extracts and analyzes resume
-       |
-       v
-Frontend displays processing status
-       |
-       v
-Resume Dashboard / Details / Evaluation
-```
+- **Upload and Processing (`ResumeUpload`, `ResumeProcessingModal`):** Uploads `PDF`/`DOCX` files to `POST /api/resumes/upload` with upload progress tracking and polls processing status (`useResume`).
+- **Dashboard, Details, and ATS Evaluation (`ResumeDashboard`, `ResumeDetails`, `ResumeEvaluation`):** Displays parsed profile sections, overview insights, and persisted ATS scores/recommendations.
+- **Job Matching (`JobMatch`):** Persists job descriptions (`POST /api/job-descriptions`), starts async matching (`POST /api/resumes/{resumeId}/match`), and polls match status.
+- **Resume Builder (`ResumeBuilder`):** Section-based editor (Personal Info, Summary, Experience, Education, Skills, Projects, Certifications, Achievements, Custom Sections) with section ordering/visibility, 6 templates (`Classic`, `Contemporary`, `Executive`, `Minimal`, `Modern`, `Technical`), undo/redo, `localStorage` draft recovery, backend load/save (`/api/resumes/{resumeId}/builder`), and PDF export via `jsPDF` + `html2canvas`.
+- **Resume Chat (`ResumeChat`):** Interactive chat backed by `resumeApi.chat` (`POST /api/resumes/{resumeId}/agent/chat`).
 
-## 3. AI Find Jobs for Me
+### Job Discovery and AI Career Agent
 
-```text
-User opens Jobs
-       |
-       v
-Select AI Find Jobs for Me
-       |
-       v
-Frontend sends request through API Gateway
-       |
-       v
-Resume backend resolves user resume and target roles
-       |
-       v
-Backend searches provider / checks Redis cache
-       |
-       v
-Frontend renders job results
-```
+- **Job Explorer (`src/features/jobs/pages/Jobs.tsx`):** Supports personalized **AI Find Jobs for Me** (`GET /api/resumes/jobs/for-me`), manual role/location/recency search (`GET /api/resumes/jobs/search`), job detail inspection (`GET /api/resumes/jobs/{jobId}`), and skill matching against the candidate's active resume.
+- **AI Career Agent (`src/features/career-agent/pages/AIAgent.tsx`):** Multi-tab workspace combining tool-using Career Agent chat (`POST /api/resumes/{resumeId}/agent/chat` with `toolTrace` display and conversation clearing), inline job discovery, and job-description matching.
 
-## 4. Resume Builder
+### AI Video Interview Studio (`src/features/interview/`)
+
+- **Landing & Setup (`InterviewLandingPage`, `InterviewSetupPage`):** Curated practice tracks (`Technical`, `System Design`, `Coding`, `HR`), past interview history (`GET /api/interviews/history`), resume-prefilled setup (`GET /api/interviews/setup`), round/difficulty/duration selection, and idempotent session creation (`POST /api/interviews`).
+- **Live Interview Room (`InterviewRoomPage`):**
+  - Pre-interview device check (`InterviewDeviceSetup`): webcam preview, microphone level meter via Web Audio API, and speaker test.
+  - Split room layout with AI interviewer panel (`AIInterviewerPanel`, `InterviewerAvatar`), candidate camera panel (`CandidateVideoPanel`) with hardware video track stop/re-acquisition on camera toggle, and interactive workspace.
+  - Real-time STOMP-over-WebSocket channel (`InterviewWebSocketClient`, `useInterviewWebSocket`) connecting to `/ws/interviews`, subscribing to `/user/queue/interviews/events`, publishing commands to `/app/interviews/{sessionId}/commands`, and reconciling state via `GET /api/interviews/{id}/current-state` on reconnect.
+  - Synchronized startup sequence (`GREETING` -> `TRANSITION` -> `FIRST_QUESTION` -> `LISTENING`) with browser Web Speech API TTS (`useSpeechSynthesis`) and continuous/interim STT (`useSpeechRecognition`) plus manual text editing fallback.
+  - **Coding Rounds (`CodingInterviewWorkspace`):** Embedded Monaco Editor (`@monaco-editor/react`) supporting Java, Python, C++, JavaScript, and TypeScript, with sample test execution (`POST /api/interviews/{id}/code/run`) and full visible + hidden judging (`POST /api/interviews/{id}/code/submit`).
+  - **System Design Rounds (`SystemDesignWorkspace`):** Expandable architecture whiteboard alongside conversation controls.
+- **Post-Interview Views:** Performance report (`InterviewReportPage`), full turn-by-turn transcript (`InterviewTranscriptPage`), and detailed review (`InterviewReviewPage`).
+- **Preview Route:** Standalone coding workspace preview at `/interview-preview` (`CodingInterviewPreviewPage`).
+
+> Note: Interview voice interaction in `InterviewRoomPage` uses browser-side Web Speech API speech recognition (`useSpeechRecognition`) and submits text answers via `SUBMIT_ANSWER` / `POST /api/interviews/{id}/answers`. Although `interviewApi.ts` defines a `submitVoiceAnswer` helper targeting `/api/interviews/{id}/voice-answer`, that endpoint is not implemented in `interview-service`.
+
+## Application Routes
+
+| Route | Access | Component |
+|---|---|---|
+| `/` | Public | `Landing` |
+| `/login`, `/signup`, `/verify-otp`, `/forgot-password`, `/reset-password` | Public + `ReadinessAuthGuard` | Auth pages |
+| `/oauth/success`, `/oauth/callback` | Public | `OAuthCallback` |
+| `/privacy-policy`, `/terms-and-conditions`, `/help`, `/faq` | Public | Legal & Help pages |
+| `/interview-preview` | Public | `CodingInterviewPreviewPage` |
+| `/home`, `/profile`, `/settings` | Protected | `Home`, `Profile` |
+| `/agent`, `/jobs` | Protected | `AIAgent`, `Jobs` |
+| `/resume`, `/resume/upload`, `/resume/builder`, `/resume/details`, `/resume/evaluation`, `/resume/job-match`, `/resume/chat` | Protected | Resume module pages inside `ResumeLayout` |
+| `/interview`, `/interview/setup`, `/interview/:sessionId`, `/interview/:sessionId/report`, `/interview/:sessionId/review`, `/interview/:sessionId/transcript` | Protected | Interview module pages |
+| `*` | Fallback | `NotFound` |
+
+## Technology Stack
+
+- **Core:** React `19.2.6`, TypeScript `~6.0.2`, Vite `8.0.12`, React Router `7.17.0`
+- **Styling & Animation:** Tailwind CSS `4.3.1` (`@tailwindcss/vite`), `clsx`, `tailwind-merge`, `lucide-react`, `framer-motion`, `gsap`, `three`
+- **Data Fetching & Forms:** `@tanstack/react-query` `5.101.4`, `axios` `1.18.0`, `react-hook-form`, `@hookform/resolvers`, `zod`
+- **Interview & Export:** `@stomp/stompjs` `7.5.0`, `@monaco-editor/react` `4.7.0`, `jspdf`, `html2canvas`
+
+## Project Structure
 
 ```text
-Open Resume Builder
-       |
-       v
-Select active resume
-       |
-       v
-Load saved builder data
-       |
-       +--> Backend builder data
-       |
-       +--> Local draft recovery if needed
-       |
-       +--> Parsed resume details or empty template
-       |
-       v
-Edit sections and choose template
-       |
-       v
-Save builder content / recover draft
-       |
-       v
-Preview or export PDF
+frontend/
+├── .env.example
+├── index.html
+├── package.json
+├── tsconfig.json
+├── vercel.json
+├── vite.config.ts
+└── src/
+    ├── main.tsx
+    ├── app/
+    │   ├── App.tsx
+    │   └── router/AppRoutes.tsx
+    ├── core/
+    │   ├── api/
+    │   │   ├── apiClient.ts
+    │   │   └── csrfManager.ts
+    │   ├── auth/authService.tsx
+    │   ├── config/api.ts
+    │   └── health/
+    │       ├── ServiceReadinessContext.tsx
+    │       ├── healthService.ts
+    │       ├── serviceReadinessState.ts
+    │       └── useServiceReadiness.ts
+    ├── features/
+    │   ├── auth/           # Login, Signup, OTP, Password Reset, OAuthCallback
+    │   ├── career-agent/   # AIAgent page
+    │   ├── home/           # Authenticated dashboard Home
+    │   ├── interview/      # Pages, room components, STOMP service, speech hooks, __tests__
+    │   ├── jobs/           # Jobs explorer page
+    │   ├── landing/        # Landing sections, HelpCenter, PrivacyPolicy, Terms
+    │   ├── profile/        # User Profile & Settings
+    │   └── resume/         # Upload, Builder, Templates, Evaluation, JobMatch, ResumeChat
+    ├── shared/
+    │   ├── components/
+    │   │   ├── common/     # ErrorBoundary, ServiceWakeupScreen, TalentPrepLogo
+    │   │   └── layout/     # AuthenticatedLayout, Navbar, AppSidebar, Toast, Footer
+    │   ├── pages/NotFound.tsx
+    │   └── utils/utils.ts
+    └── styles/
+        ├── App.css
+        └── index.css
 ```
 
----
+## Configuration
 
-# 🧰 Technology Stack
-
-## Core frontend
-- React 19
-- TypeScript
-- Vite
-- React Router
-- Tailwind CSS
-- `@tailwindcss/vite`
-
-## API and data flow
-- Axios
-- TanStack React Query
-- React Context
-- Zod
-- React Hook Form
-
-## UI and animation
-- Lucide React
-- Framer Motion
-- GSAP
-- Custom reusable components
-- Responsive layouts and mobile navigation
-
-## Resume export and rendering
-- jsPDF
-- html2canvas
-- Custom resume templates
-
----
-
-# 📁 Project Structure
-
-```text
-src/
-├── components/
-│   ├── auth/                 # Auth forms, OTP, validation, OAuth buttons
-│   ├── common/               # Shared branding components
-│   ├── layout/               # Navigation, sidebar, drawer, toast, footer
-│   ├── sections/             # Landing page sections
-│   └── ServiceWakeupScreen.tsx
-├── config/
-│   └── api.ts                # Shared API Gateway URL configuration
-├── features/
-│   └── resume/
-│       ├── api/              # Resume API client
-│       ├── components/       # Upload, processing, builder, preview
-│       ├── context/          # Shared resume state
-│       ├── hooks/            # Resume hooks
-│       ├── pages/            # Resume routes and pages
-│       ├── templates/        # Resume template implementations
-│       ├── types/            # Resume and builder types
-│       └── utils/            # PDF export and builder utilities
-├── hooks/                    # Shared application hooks
-├── lib/                      # Shared utilities
-├── pages/                    # Landing, auth, jobs, profile, legal pages
-├── routes/
-│   └── AppRoutes.tsx         # Public, protected, and fallback routes
-├── services/
-│   └── authService.tsx       # Auth provider and API integration
-├── App.tsx
-└── main.tsx
-```
-
----
-
-# ⚙️ Configuration
-
-The frontend uses one API Gateway base URL.
-
-Create a local `.env` file based on `.env.example`:
+Copy `.env.example` to `.env`:
 
 ```dotenv
 VITE_API_BASE_URL=http://localhost:8080
+VITE_INTERVIEW_WS_URL=ws://localhost:8080/ws/interviews
 ```
 
-For deployment, set `VITE_API_BASE_URL` to the deployed API Gateway's base URL in the hosting provider's environment settings.
+| Variable | Description | Default |
+|---|---|---|
+| `VITE_API_BASE_URL` | Base URL of the TalentPrep API Gateway (also falls back to `VITE_API_GATEWAY_URL` or `VITE_AUTH_BASE_URL`) | `http://localhost:8080` |
+| `VITE_INTERVIEW_WS_URL` | Optional explicit WebSocket URL for STOMP interview sessions | Derived from `VITE_API_BASE_URL` as `ws(s)://<host>/ws/interviews` |
 
-The shared configuration derives the authentication and resume API bases:
+Never place secrets or API keys in `VITE_*` variables, as Vite bundles them into client-side JavaScript.
 
-```text
-VITE_API_BASE_URL
-        |
-        +--> /api/auth
-        |
-        +--> /api/resumes
-```
+## Local Development, Testing, and Deployment
 
-Do not put private API keys, database credentials, JWT signing secrets, or OAuth client secrets in frontend environment variables. Vite exposes `VITE_*` values to the browser bundle.
+### Prerequisites
 
----
+- Node.js (compatible with Vite 8 / React 19) and npm
+- Running TalentPrep API Gateway and backend services
 
-# ▶️ Getting Started
-
-## Prerequisites
-
-- Node.js version compatible with the project's Vite version
-- npm
-- Running TalentPrep backend services, or access to a deployed API Gateway
-
-## Install dependencies
+### Commands
 
 ```bash
 npm install
-```
-
-## Configure environment
-
-Create `.env`:
-
-```dotenv
-VITE_API_BASE_URL=http://localhost:8080
-```
-
-## Run development server
-
-```bash
 npm run dev
 ```
 
-Vite prints the local development URL in the terminal.
-
-## Build for production
+Build and lint:
 
 ```bash
 npm run build
-```
-
-## Lint the code
-
-```bash
 npm run lint
-```
-
-## Preview production build locally
-
-```bash
 npm run preview
 ```
 
----
+Run the interview room and voice state-machine unit/mock tests (Node built-in test runner, 34 tests):
 
-# 🔐 Security and Reliability Notes
+```bash
+node --test src/features/interview/__tests__/videoInterviewRoom.test.mjs src/features/interview/__tests__/voiceInterview.test.mjs
+```
 
-- Keep private credentials on the backend; never ship secrets in `VITE_*` variables.
-- Configure CORS on the API Gateway for the exact frontend origin.
-- Use HTTPS for deployed frontend and backend traffic.
-- Authentication cookies should be configured by the backend with appropriate `HttpOnly`, `Secure`, and `SameSite` attributes.
-- Protected routes improve navigation and UX but are not a replacement for backend authorization.
-- Avoid logging access tokens, refresh tokens, resume contents, or other sensitive personal data.
-- Validate that logout, OAuth callbacks, and service-readiness failures return users to a consistent state.
-- Treat local storage builder drafts as browser-local recovery data, not as a secure source of truth.
+### Deployment
 
----
+`vercel.json` configures SPA client-side routing rewrites (`/(.*)` -> `/index.html`) for Vercel deployments. Set `VITE_API_BASE_URL` (and optionally `VITE_INTERVIEW_WS_URL`) to the deployed HTTPS/WSS API Gateway URLs in your hosting environment.
 
-# 🧪 Suggested Validation Checklist
+## Related Repositories
 
-- [ ] Landing page and responsive navigation render correctly.
-- [ ] Registration and email OTP verification work through the gateway.
-- [ ] Login and logout restore and clear the expected session state.
-- [ ] Google and GitHub OAuth2 callbacks return to the application correctly.
-- [ ] Password recovery and reset flows work.
-- [ ] Readiness screen handles starting, ready, timeout, and retry states.
-- [ ] Resume upload accepts supported file types and shows progress.
-- [ ] Resume processing states and errors are displayed correctly.
-- [ ] Resume dashboard, details, evaluation, and matching load real API data.
-- [ ] AI Find Jobs for Me uses the intended backend endpoint.
-- [ ] Resume Builder loads saved data, recovers drafts, and exports PDFs.
-- [ ] AI Agent and resume chat handle loading and failure states.
-- [ ] Interview setup initializes tracks and verifies camera/mic device setup.
-- [ ] Interview startup sequence follows greeting → spoken transition → first question → candidate listening.
-- [ ] Interview camera toggle stops video tracks, retains audio stream, and re-acquires fresh video track on camera-on.
-- [ ] Interview transcript displays turn-by-turn dialogue in-app without print controls (resume PDF export and print unchanged).
-- [ ] Automated mock test suite passes (`videoInterviewRoom.test.mjs`, `voiceInterview.test.mjs`: 25 passed). Note: physical webcam LED, live STT transcription, and live TTS audio require manual device validation.
-- [ ] Production build and lint complete successfully.
-
----
-
-# 💡 What This Project Demonstrates
-
-- Component-based React application architecture
-- Type-safe frontend development with TypeScript
-- Route protection and authentication state management
-- OAuth2 redirect integration
-- Centralized API Gateway configuration
-- Server-state management with React Query
-- Resume workflow UX for long-running processing
-- Resume editor, templates, and PDF export
-- AI-agent and job-discovery user experiences
-- AI Video Interview Studio with synchronized conversational startup, Web Speech STT/TTS, and Monaco code editing
-- Responsive layouts and reusable UI components
-- Frontend/backend integration for a microservices platform
-
----
-
-## 🔗 Related Backend Services
-
-The frontend communicates with TalentPrep's backend through the API Gateway:
-
-- **Authentication-Service** — accounts, JWT, OAuth2, OTP, and profile APIs
-- **Resume-RAG-Service** — resume processing, RAG, AI agent, job discovery, matching, and builder APIs
-- **Interview-Service** — interview session lifecycle, real-time STOMP WebSocket events, question strategies, code execution, and evaluation
-- **API Gateway** — central routing, JWT validation, identity propagation, and service readiness
-
----
-
-## ⭐ If you find TalentPrep useful, consider giving the repository a star!
+- Frontend Repository: [Kata-rahul15/TalentPrep-Frontend](https://github.com/Kata-rahul15/TalentPrep-Frontend)
+- Backend Microservices Monorepo: [Kata-rahul15/TalentPrep-Microservices](https://github.com/Kata-rahul15/TalentPrep-Microservices)
+- Backend Services: [API Gateway](../api-gateway/README.md), [Authentication-Service](../Authentication-Service/README.md), [Resume-RAG-Service](../Resume-RAG-Service/README.md), [interview-service](../interview-service/README.md)
