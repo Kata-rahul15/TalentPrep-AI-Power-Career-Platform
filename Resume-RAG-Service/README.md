@@ -1,172 +1,313 @@
 # TalentPrep Resume-RAG-Service
 
-Resume intelligence, retrieval-augmented generation (RAG), AI Career Agent, job matching, resume builder, and job discovery microservice for TalentPrep, built with Java 17, Spring Boot, Spring AI, Apache Tika, PostgreSQL with `pgvector`, Redis, Google Gemini Embeddings, Groq-hosted LLMs, and SerpApi.
+**AI-Powered Resume Intelligence, Career Assistance & Job Matching | Java 17 | Spring AI**
+
+The **Resume-RAG-Service** is the core AI-driven career intelligence microservice of [TalentPrep](https://github.com/Kata-rahul15/TalentPrep-Microservices), an AI-powered, microservices-based career platform.
+
+Built with Java, Spring Boot, and Spring AI, the service transforms uploaded resumes into structured career profiles, generates AI-powered insights, enables context-aware resume conversations, assists users through an AI Career Agent, discovers relevant job opportunities, and evaluates compatibility between resumes and job descriptions.
+
+It combines document processing, Large Language Models (LLMs), vector embeddings, semantic retrieval, tool-calling AI agents, asynchronous processing, and external job-search APIs to deliver personalized career assistance.
+
+## Key Features
+
+### 1. Intelligent Resume Processing and AI Analysis
+
+Transforms uploaded resumes into structured, searchable career profiles.
+
+- **Resume Upload:** Accepts PDF, DOC, and DOCX files up to 10 MB.
+- **Document Parsing:** Extracts and normalizes resume content using Apache Tika.
+- **Asynchronous Processing:** Processes uploaded documents in the background using Spring's asynchronous execution, allowing upload requests to return without waiting for the entire AI pipeline.
+- **Structured AI Extraction:** Uses Groq-hosted LLMs to extract structured information from resumes.
+- **Resume Profile Generation:** Extracts contact details, professional summaries, skills, education, work experience, projects, certifications, and achievements.
+- **ATS Evaluation:** Generates general ATS-oriented resume scores, evaluations, and improvement suggestions.
+- **Target Role Identification:** Identifies up to two evidence-backed career roles based on the candidate's resume.
+- **Persistent Analysis:** Stores extracted information and analysis results so subsequent dashboard and profile requests do not require additional LLM calls.
+
+### 2. Retrieval-Augmented Generation (RAG)
+
+Implements a resume-grounded question-answering pipeline using vector embeddings and semantic search.
+
+- **Document Chunking:** Splits normalized resume text into overlapping chunks to preserve context across sections.
+- **Embedding Generation:** Generates semantic embeddings using Google's Gemini embedding model.
+- **Vector Storage:** Stores resume embeddings in PostgreSQL using the `pgvector` extension and Spring AI Vector Store.
+- **Semantic Retrieval:** Retrieves relevant resume content using similarity-based search with configurable top-k and similarity thresholds.
+- **Context-Aware Answers:** Uses retrieved resume evidence to provide context-grounded answers rather than relying solely on general LLM knowledge.
+- **Resume Q&A:** Supports conversational queries against the active resume through the RAG endpoint.
+
+This enables users to ask questions about their own experience, qualifications, projects, and skills using the content of their uploaded resumes as the retrieval context.
+
+### 3. AI Career Agent with Tool Calling
+
+Provides a conversational AI Career Agent capable of accessing application data and invoking server-side tools to assist with career-related tasks.
+
+The agent uses Spring AI tool calling to combine LLM reasoning with controlled application capabilities.
+
+**Available AI tools:**
+
+- **`getResumeProfile`** — Retrieves the user's structured resume profile.
+- **`searchResumeEvidence`** — Performs semantic vector search to retrieve relevant evidence from the selected resume.
+- **`searchJobs`** — Searches external job listings using role-oriented search queries.
+- **`findJobsForMe`** — Discovers job opportunities based on the target roles identified during resume analysis.
+- **`getJobDetails`** — Retrieves detailed information about a specific job listing.
+
+**Agent capabilities:**
+
+- Personalized career guidance based on resume data.
+- Resume improvement suggestions supported by retrieved resume evidence.
+- Skill-gap insights and career direction recommendations.
+- Role-oriented job discovery through tool execution.
+- Job detail retrieval for further analysis.
+- Short-term conversational memory persisted in PostgreSQL.
+- Conversation history management with the ability to clear stored conversations.
+
+The agent uses server-side tools rather than directly granting the model unrestricted access to application services. Tool execution is bounded, duplicate evidence queries are deduplicated per request, and resume content is treated as untrusted input to reduce prompt-injection risks.
+
+### 4. Personalized Job Discovery
+
+Integrates SerpApi's Google Jobs search to discover job opportunities based on user queries and resume-derived career profiles.
+
+- **Job Search:** Searches Google Jobs using role, location, experience-related search queries, and supported filters.
+- **Personalized Job Discovery:** Searches for opportunities based on the candidate's stored target roles.
+- **Multi-Role Search:** Searches identified target roles independently and combines the resulting listings.
+- **Duplicate Removal:** Merges and deduplicates job listings across multiple searches.
+- **Job Details:** Retrieves individual job listing details using the provider's job identifier.
+- **Redis Caching:** Caches search results and job details to reduce repeated external API requests.
+- **Fallback Search:** Executes a broader fallback query when the initial search produces no results.
+
+### 5. Resume-to-Job Description Matching
+
+Provides resume-based compatibility analysis against saved job descriptions.
+
+- **Job Description Management:** Create, retrieve, list, and delete user-owned job descriptions.
+- **Asynchronous Matching:** Starts resume-to-job matching as a background task and allows clients to retrieve results separately.
+- **Requirement Extraction:** Uses AI to identify and structure job requirements.
+- **Semantic Resume Evidence:** Retrieves relevant resume evidence through vector similarity search.
+- **Weighted Matching:** Evaluates resume compatibility using configurable weighted components.
+
+| Matching Component | Weight |
+|---|---:|
+| Required Skills | 60% |
+| Preferred Skills | 20% |
+| Responsibilities | 20% |
+| **Total** | **100%** |
+
+The matching process combines structured requirements with semantic evidence from the candidate's resume to produce a weighted compatibility evaluation.
+
+### 6. Resume Builder and Version Management
+
+Supports structured resume creation and editing beyond the original uploaded document.
+
+- **Builder-Native Resumes:** Creates resumes using structured builder content.
+- **Resume Conversion:** Derives initial builder structure from previously parsed resume sections where applicable.
+- **Structured Editing:** Reads and updates resume content stored as structured JSON.
+- **Version Snapshots:** Saves labeled versions of resume content.
+- **Version History:** Retrieves previously saved resume snapshots.
+- **Version Restoration:** Restores a resume from a selected historical snapshot.
+
+This enables users to iteratively improve and manage their resume content without losing previously saved versions.
 
 ## Role in TalentPrep Architecture
 
-`Resume-RAG-Service` runs on port `8082` behind the [API Gateway](../api-gateway/README.md), serving browser requests routed from `/api/resumes/**` and `/api/job-descriptions/**`, as well as authenticated internal service-to-service requests from [interview-service](../interview-service/README.md).
+The Resume-RAG-Service is responsible for resume intelligence, AI-powered career assistance, job discovery, and resume-to-job matching within the TalentPrep microservices architecture.
 
-- **Gateway Identity Propagation:** Browser requests arrive with Gateway-injected `X-Authenticated-User-Id` (or fallback `X-User-Id`) headers after JWT validation; every controller enforces user ownership of resumes and job descriptions.
-- **Internal Service Authentication:** `InternalServiceAuthenticationFilter` validates calls bearing `X-Internal-Service-Name: interview-service` and `X-Internal-Service-Token` against `INTERVIEW_TO_RESUME_INTERNAL_TOKEN` using constant-time `MessageDigest.isEqual` comparison.
-- **PostgreSQL + `pgvector`:** Stores resume metadata, structured resume sections, ATS evaluations, job descriptions, job match records, resume builder snapshots and versions, AI agent conversation history, and 768-dimension vector chunks.
-- **File Storage:** Pluggable `FileStorageService` supporting local filesystem storage (`local` profile, `./uploads/resumes`) and Supabase Storage (`prod` profile).
-- **Redis:** Caches Google Jobs search results and job detail lookups to minimize repeated SerpApi calls.
+It runs on port `8082` behind the [API Gateway](../api-gateway/README.md), which routes frontend requests to the service. It also supports authenticated internal communication with the [Interview Service](../interview-service/README.md) for resume-related data retrieval.
 
-## Implemented Features
+**Core integrations:**
 
-### 1. Resume Ingestion, Parsing, and Structured Analysis
+- **API Gateway:** Routes resume and job-description requests and propagates authenticated user identity.
+- **Authentication Service:** Provides the identity context validated by the API Gateway.
+- **Interview Service:** Supports authenticated internal resume retrieval for interview-related workflows.
+- **PostgreSQL + pgvector:** Stores resume data, structured profiles, AI analysis, vector embeddings, job records, agent conversations, builder content, and version snapshots.
+- **Redis:** Caches job searches and job details.
+- **Supabase Storage:** Stores uploaded resume files in production.
+- **Groq:** Hosts LLMs for resume analysis, RAG, Career Agent interactions, and matching.
+- **Google Gemini:** Generates embeddings for semantic resume retrieval.
+- **SerpApi:** Provides Google Jobs search and job listing details.
 
-- **Upload & Validation (`POST /api/resumes/upload`):** Accepts `PDF`, `DOC`, and `DOCX` files up to 10 MB (`ResumeFileValidator`), stores the raw document via `FileStorageService`, and triggers background processing (`@Async("resumeProcessingExecutor")`).
-- **Text Extraction (`ResumeParser`):** Extracts and normalizes text from uploaded resumes using Apache Tika.
-- **Single-Shot Structured AI Analysis (`ResumeAiAnalyzer`):** Uses a dedicated `resumeAnalysisChatClient` backed by Groq (`openai/gpt-oss-120b` by default) to extract contact details, professional summary, skills, education, work experience, projects, certifications, achievements, general ATS evaluation scores/suggestions, and up to two evidence-backed `targetRoles` in one persisted pass.
-- **DB-Backed Read Endpoints:** `/overview`, `/details`, `/ats-analysis`, and `/profile` read persisted PostgreSQL records without triggering additional LLM calls.
+### Identity and Data Isolation
 
-### 2. Vector Indexing and RAG (`ResumeKnowledgeService`, `ResumeRagService`)
+- Browser requests are authenticated by the API Gateway.
+- Authenticated user identity is propagated through gateway-injected headers.
+- Controllers enforce ownership of resumes and job descriptions.
+- Internal Interview Service requests are authenticated using a dedicated service token.
+- Internal service authentication uses constant-time token comparison.
 
-- Splits normalized resume text into overlapping chunks (`ResumeChunker`, `ResumeChunk`).
-- Embeds chunks with Google GenAI (`gemini-embedding-001`, 768 dimensions) and stores them in PostgreSQL `pgvector` via Spring AI `VectorStore`.
-- Supports semantic similarity retrieval (`top-k` and `similarity-threshold` configurable) and direct RAG Q&A (`POST /api/resumes/chat`).
+## AI and Data Processing Pipeline
 
-### 3. AI Career Agent (`ResumeAgentService`, `ResumeAgentTools`)
+### Resume Ingestion Pipeline
 
-- Conversational career assistant (`POST /api/resumes/{resumeId}/agent/chat`) using the primary Spring AI `ChatClient` (Groq `qwen/qwen3.8-27b` by default) with server-side Spring AI `@Tool` functions:
-  - `getResumeProfile`: Reads the user's structured `ResumeProfile`.
-  - `searchResumeEvidence`: Runs semantic vector search against the selected resume (`pgvector`), with per-request duplicate query deduplication.
-  - `searchJobs`: Queries Google Jobs via `JobSearchService` using role-oriented queries.
-  - `findJobsForMe`: Searches live openings for the resume's persisted `targetRoles`.
-  - `getJobDetails`: Retrieves details for a specific SerpApi `job_id`.
-- Enforces read-only suggestions (`requiresUserApproval: true`), a per-request cap of 5 tool invocations, prompt-injection safeguards treating resume text as untrusted data, and bounded 12-message short-term memory in PostgreSQL (`ResumeAgentMessage`, clearable via `DELETE /api/resumes/{resumeId}/agent/conversations/{conversationId}`).
+1. The client uploads a resume document.
+2. The service validates the file type and size.
+3. The original document is stored using the configured storage provider.
+4. Resume text is extracted and normalized using Apache Tika.
+5. The extracted text is passed to the resume-analysis LLM.
+6. Structured profile information and ATS evaluation results are generated.
+7. Resume text is split into overlapping chunks.
+8. Chunks are embedded using Gemini Embeddings.
+9. Embeddings and associated resume data are persisted in PostgreSQL with pgvector.
+10. The resume becomes available for profile retrieval, RAG, career assistance, job matching, and builder workflows.
 
-### 4. Personalized Job Discovery (`JobSearchController`, `JobSearchService`)
+### AI Career Agent Workflow
 
-- **Manual Search (`GET /api/resumes/jobs/search`):** Normalizes queries via `JobSearchQueryPolicy`, checks Redis cache (`jobs:search:v1:*`), queries SerpApi `google_jobs` on cache miss (with at most one broader fallback query if no results are returned), and caches results (default TTL 30 minutes).
-- **AI Find Jobs for Me (`GET /api/resumes/jobs/for-me`):** Loads the active resume's stored `targetRoles`, searches each role independently via SerpApi/Redis, and merges and deduplicates the listings.
-- **Job Details (`GET /api/resumes/jobs/{jobId}`):** Retrieves and caches individual job listings (`google_jobs_listing`, `jobs:details:v1:*`).
-
-### 5. Job Descriptions and Async Resume-to-Job Matching
-
-- **Job Descriptions CRUD (`/api/job-descriptions`):** Create, list, view, and delete user-owned job descriptions.
-- **Async Job Matching (`POST /api/resumes/{resumeId}/match`, `GET /api/resumes/{resumeId}/match/{matchId}`):** Extracts structured job requirements, matches them against resume vector evidence (`JobMatchingProcessingService`), and computes weighted match scores (`required-skills-weight: 0.60`, `preferred-skills-weight: 0.20`, `responsibilities-weight: 0.20`).
-
-### 6. Resume Builder and Version History
-
-- **Builder (`/api/resumes/builder`, `/api/resumes/{resumeId}/builder`):** Creates new builder-native resumes or reads/updates structured JSON builder content (`ResumeSection.builderContent`), deriving initial builder structure from parsed resume sections when needed.
-- **Versioning (`/api/resumes/{resumeId}/versions`):** Creates labeled snapshots (`ResumeVersion`), lists version history, and restores previous versions.
+1. The user sends a message in the context of a selected resume.
+2. The agent loads the relevant conversation history.
+3. The LLM evaluates the request and determines whether application tools are required.
+4. The selected server-side tools retrieve profile data, resume evidence, job listings, or job details.
+5. Retrieved data is returned to the agent as tool context.
+6. The agent generates a contextual response.
+7. The conversation is persisted for subsequent interactions.
 
 ## REST API Reference
 
+All resume and job-description requests are routed through the API Gateway.
+
 ### Health
 
-| Method | Path | Purpose |
+| Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/health` | Service health check (`"Resume Service UP and Running"`) |
+| GET | `/health` | Service health check |
 
-### Resumes and Profiles
+### Resume Management and Analysis
 
-| Method | Path | Purpose |
+| Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/resumes/upload` | Upload multipart `file` + `resumeName` and start async ingestion |
-| `GET` | `/api/resumes/me` | List all resumes belonging to the authenticated user |
-| `GET` | `/api/resumes/{resumeId}` | Get resume metadata and processing status |
-| `GET` | `/api/resumes/{resumeId}/download` | Download stored resume file |
-| `PATCH` | `/api/resumes/{resumeId}` | Update resume metadata |
-| `DELETE` | `/api/resumes/{resumeId}` | Delete resume, sections, evaluations, chunks, and stored file |
-| `GET` | `/api/resumes/details` | Get full structured details for active/latest resume |
-| `GET` | `/api/resumes/{resumeId}/details` | Get full structured details for a specific resume |
-| `GET` | `/api/resumes/overview` | Get dashboard overview for active/latest resume |
-| `GET` | `/api/resumes/{resumeId}/overview` | Get dashboard overview for a specific resume |
-| `GET` | `/api/resumes/ats-analysis` | Get persisted general ATS evaluation for active/latest resume |
-| `GET` | `/api/resumes/{resumeId}/ats-analysis` | Get persisted general ATS evaluation for a specific resume |
-| `GET` | `/api/resumes/profile` | Get structured `ResumeProfile` (including `targetRoles`) for active resume |
-| `GET` | `/api/resumes/{resumeId}/profile` | Get structured `ResumeProfile` for a specific resume |
+| POST | `/api/resumes/upload` | Upload a resume and start asynchronous processing |
+| GET | `/api/resumes/me` | Retrieve all resumes owned by the authenticated user |
+| GET | `/api/resumes/{resumeId}` | Retrieve resume metadata and processing status |
+| GET | `/api/resumes/{resumeId}/download` | Download the original uploaded resume |
+| PATCH | `/api/resumes/{resumeId}` | Update resume metadata |
+| DELETE | `/api/resumes/{resumeId}` | Delete resume data and associated stored resources |
+| GET | `/api/resumes/details` | Retrieve structured details of the active/latest resume |
+| GET | `/api/resumes/{resumeId}/details` | Retrieve structured details of a selected resume |
+| GET | `/api/resumes/overview` | Retrieve resume dashboard overview |
+| GET | `/api/resumes/{resumeId}/overview` | Retrieve overview for a specific resume |
+| GET | `/api/resumes/ats-analysis` | Retrieve persisted ATS analysis |
+| GET | `/api/resumes/{resumeId}/ats-analysis` | Retrieve ATS analysis for a selected resume |
+| GET | `/api/resumes/profile` | Retrieve active resume profile and target roles |
+| GET | `/api/resumes/{resumeId}/profile` | Retrieve profile for a selected resume |
 
-### RAG, AI Career Agent, Job Search, and Matching
+### RAG and AI Career Agent
 
-| Method | Path | Purpose |
+| Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/resumes/chat` | Vector-grounded RAG Q&A against active resume |
-| `POST` | `/api/resumes/{resumeId}/agent/chat` | Tool-using AI Career Agent chat |
-| `DELETE` | `/api/resumes/{resumeId}/agent/conversations/{conversationId}` | Clear stored agent conversation history |
-| `GET` | `/api/resumes/jobs/search` | Search Google Jobs (`q`, `location`, `days`, `limit`) |
-| `GET` | `/api/resumes/jobs/for-me` | Personalized job search using persisted `targetRoles` |
-| `GET` | `/api/resumes/jobs/{jobId}` | Fetch job details by SerpApi `job_id` |
-| `POST` | `/api/job-descriptions` | Save a job description |
-| `GET` | `/api/job-descriptions/me` | List saved job descriptions |
-| `GET` | `/api/job-descriptions/{id}` | Get a saved job description |
-| `DELETE` | `/api/job-descriptions/{id}` | Delete a saved job description |
-| `POST` | `/api/resumes/{resumeId}/match` | Start async resume-to-job-description matching (`202 Accepted`) |
-| `GET` | `/api/resumes/{resumeId}/match/{matchId}` | Poll or retrieve job match result |
+| POST | `/api/resumes/chat` | Ask questions using resume-grounded RAG |
+| POST | `/api/resumes/{resumeId}/agent/chat` | Interact with the tool-using AI Career Agent |
+| DELETE | `/api/resumes/{resumeId}/agent/conversations/{conversationId}` | Delete stored conversation history |
 
-### Resume Builder and Versions
+### Job Discovery and Job Details
 
-| Method | Path | Purpose |
+| Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/resumes/builder` | Create a new builder resume |
-| `GET` | `/api/resumes/{resumeId}/builder` | Load builder JSON content (or derive from parsed sections) |
-| `PUT` | `/api/resumes/{resumeId}/builder` | Save builder JSON content |
-| `POST` | `/api/resumes/{resumeId}/versions` | Save a version snapshot |
-| `GET` | `/api/resumes/{resumeId}/versions` | List resume versions |
-| `POST` | `/api/resumes/{resumeId}/versions/{versionId}/restore` | Restore a saved version snapshot |
+| GET | `/api/resumes/jobs/search` | Search external job listings |
+| GET | `/api/resumes/jobs/for-me` | Discover jobs based on resume target roles |
+| GET | `/api/resumes/jobs/{jobId}` | Retrieve job listing details |
+
+### Job Description and Matching
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/job-descriptions` | Save a job description |
+| GET | `/api/job-descriptions/me` | Retrieve saved job descriptions |
+| GET | `/api/job-descriptions/{id}` | Retrieve a saved job description |
+| DELETE | `/api/job-descriptions/{id}` | Delete a saved job description |
+| POST | `/api/resumes/{resumeId}/match` | Start asynchronous resume-to-job matching |
+| GET | `/api/resumes/{resumeId}/match/{matchId}` | Retrieve or poll the job match result |
+
+### Resume Builder and Version History
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/resumes/builder` | Create a builder-native resume |
+| GET | `/api/resumes/{resumeId}/builder` | Retrieve structured builder content |
+| PUT | `/api/resumes/{resumeId}/builder` | Update structured builder content |
+| POST | `/api/resumes/{resumeId}/versions` | Create a labeled resume version |
+| GET | `/api/resumes/{resumeId}/versions` | Retrieve resume version history |
+| POST | `/api/resumes/{resumeId}/versions/{versionId}/restore` | Restore a historical resume version |
 
 ## Technology Stack
 
-- **Language & Runtime:** Java 17 (`pom.xml`), Eclipse Temurin 21 (`Dockerfile`)
-- **Framework:** Spring Boot `4.1.0`, Spring AI `2.0.0`
-- **AI Integrations:**
-  - `spring-ai-starter-model-openai` -> Groq OpenAI-compatible API (`qwen/qwen3.8-27b` for agent/RAG/matching, `openai/gpt-oss-120b` for resume analysis)
-  - `spring-ai-starter-model-google-genai-embedding` -> Google Gemini (`gemini-embedding-001`, 768 dimensions)
-  - `spring-ai-starter-vector-store-pgvector` -> PostgreSQL `pgvector`
-- **Document Parsing:** Apache Tika `2.9.2` (`tika-core`, `tika-parsers-standard-package`)
-- **Database & Cache:** PostgreSQL (Hibernate `ddl-auto: update`), Spring Data JPA, Spring Data Redis
-- **Storage:** Local filesystem (`local` profile) or Supabase Storage REST API (`prod` profile)
-- **External Search:** SerpApi (`google_jobs` and `google_jobs_listing`)
-- **Build:** Maven Wrapper (`./mvnw`)
+| Category | Technology |
+|---|---|
+| Language | Java 17 |
+| Framework | Spring Boot 4.1.0 |
+| AI Framework | Spring AI 2.0.0 |
+| LLM Provider | Groq OpenAI-Compatible API |
+| Resume Analysis Model | `openai/gpt-oss-120b` |
+| Career Agent / RAG / Matching Model | `qwen/qwen3.8-27b` |
+| Embedding Model | Google Gemini `gemini-embedding-001` |
+| Embedding Dimensions | 768 |
+| Vector Database | PostgreSQL + pgvector |
+| Persistence | Spring Data JPA, Hibernate |
+| Caching | Redis, Spring Data Redis |
+| Document Parsing | Apache Tika 2.9.2 |
+| Job Search API | SerpApi Google Jobs |
+| Production File Storage | Supabase Storage |
+| Local File Storage | Filesystem |
+| Build Tool | Maven Wrapper |
+| Deployment Runtime | Eclipse Temurin 21 (Docker) |
 
 ## Configuration
 
+The service uses environment variables and Spring configuration profiles to manage database connections, AI integrations, vector search, caching, external APIs, and file storage.
+
 | Variable | Description | Default |
 |---|---|---|
-| `SPRING_PROFILES_ACTIVE` | Active profile (`local` or `prod`) | `local` |
-| `DB_URL` | PostgreSQL JDBC URL (with `pgvector` enabled) | Required |
+| `SPRING_PROFILES_ACTIVE` | Active profile | `local` |
+| `DB_URL` | PostgreSQL JDBC URL with pgvector | Required |
 | `DB_USERNAME` | Database username | Required |
 | `DB_PASSWORD` | Database password | Required |
-| `GROQ_API_KEY` | Groq API key for both agent and resume analysis models | Required |
-| `QWEN_BASE_URL` | OpenAI-compatible base URL for primary chat model | `https://api.groq.com/openai/v1` |
-| `QWEN_AGENT_MODEL` | Model for agent, RAG, and matching | `qwen/qwen3.8-27b` |
-| `GROQ_BASE_URL` | OpenAI-compatible base URL for resume analysis | `https://api.groq.com/openai/v1` |
-| `RESUME_AI_MODEL` | Model for structured resume analysis | `openai/gpt-oss-120b` |
-| `GEMINI_API_KEY` | Google GenAI key for embeddings | Required |
-| `GEMINI_EMBEDDING_MODEL` | Embedding model name | `gemini-embedding-001` |
-| `GEMINI_EMBEDDING_DIMENSIONS` | Vector embedding dimensions | `768` |
-| `RAG_TOP_K` | Vector search top-k results | `5` |
-| `RAG_SIMILARITY_THRESHOLD` | Minimum vector similarity score | `0.40` (local profile overrides `0.50`) |
-| `redis_host` | Redis host | `localhost` |
+| `GROQ_API_KEY` | Groq API key | Required |
+| `QWEN_BASE_URL` | Primary chat API base URL | `https://api.groq.com/openai/v1` |
+| `QWEN_AGENT_MODEL` | Agent, RAG, and matching model | `qwen/qwen3.8-27b` |
+| `GROQ_BASE_URL` | Resume analysis API base URL | `https://api.groq.com/openai/v1` |
+| `RESUME_AI_MODEL` | Resume analysis model | `openai/gpt-oss-120b` |
+| `GEMINI_API_KEY` | Google Gemini API key | Required |
+| `GEMINI_EMBEDDING_MODEL` | Embedding model | `gemini-embedding-001` |
+| `GEMINI_EMBEDDING_DIMENSIONS` | Embedding vector dimensions | `768` |
+| `RAG_TOP_K` | Number of retrieved vector results | `5` |
+| `RAG_SIMILARITY_THRESHOLD` | Minimum retrieval similarity | `0.40` (local: `0.50`) |
+| `redis_host` | Redis hostname | `localhost` |
 | `redis_port` | Redis port | `6379` |
 | `redis_username` | Redis username | Empty |
 | `redis_password` | Redis password | Empty |
 | `SERPAPI_API_KEY` | SerpApi API key | Empty |
 | `SERPAPI_COUNTRY` | Default job search country code | `in` |
-| `JOB_SEARCH_CACHE_ENABLED` | Enable Redis caching for job search | `true` |
-| `JOB_SEARCH_CACHE_TTL_MINUTES` | Job search cache TTL in minutes | `30` |
-| `STORAGE_TYPE` | `local` or `supabase` | `local` (in `local`), `supabase` (in `prod`) |
-| `SUPABASE_URL` | Supabase project URL (`prod` / `supabase` storage) | Required when `STORAGE_TYPE=supabase` |
-| `SUPABASE_SERVICE_KEY` | Supabase service role key | Required when `STORAGE_TYPE=supabase` |
-| `SUPABASE_RESUME_BUCKET` | Supabase Storage bucket name | `Resumes` |
-| `INTERVIEW_TO_RESUME_INTERNAL_TOKEN` | Shared internal secret for `interview-service` | Empty |
+| `JOB_SEARCH_CACHE_ENABLED` | Enable Redis job caching | `true` |
+| `JOB_SEARCH_CACHE_TTL_MINUTES` | Job cache TTL | `30` |
+| `STORAGE_TYPE` | Storage provider (`local` / `supabase`) | Profile-dependent |
+| `SUPABASE_URL` | Supabase project URL | Required for Supabase storage |
+| `SUPABASE_SERVICE_KEY` | Supabase service-role key | Required for Supabase storage |
+| `SUPABASE_RESUME_BUCKET` | Resume storage bucket | `Resumes` |
+| `INTERVIEW_TO_RESUME_INTERNAL_TOKEN` | Interview Service internal authentication secret | Required for internal authentication |
 
-## Local Development and Build
+## Local Development
 
 ### Prerequisites
 
 - Java 17+
-- PostgreSQL with the `vector` (`pgvector`) extension enabled
-- Redis instance
-- Groq API key, Google Gemini API key, and SerpApi key (for job search)
+- PostgreSQL with `pgvector` extension enabled
+- Redis
+- Groq API key
+- Google Gemini API key
+- SerpApi API key (for job discovery)
 
-### Run Tests and Build
+### Clone Repository
+
+```bash
+git clone https://github.com/Kata-rahul15/TalentPrep-Microservices.git
+
+cd TalentPrep-Microservices/Resume-RAG-Service
+```
+
+### Run Tests
 
 ```bash
 ./mvnw test
+```
+
+### Build
+
+```bash
 ./mvnw clean package
 ```
 
@@ -176,19 +317,52 @@ Resume intelligence, retrieval-augmented generation (RAG), AI Career Agent, job 
 ./mvnw spring-boot:run
 ```
 
-The service listens on port `8082` by default.
+The service runs on port `8082` by default.
 
-### Docker Deployment
+## Docker Deployment
 
-`Dockerfile` uses `eclipse-temurin:21-jdk` to build the JAR and `eclipse-temurin:21-jre` to run it (`-Dserver.port=${PORT:-8080}`).
+The Dockerfile uses a multi-stage build with Eclipse Temurin 21, separating the Maven build environment from the runtime image.
+
+### Build Image
 
 ```bash
 docker build -t talentprep-resume-service .
-docker run -p 8082:8082 -e PORT=8082 --env-file .env talentprep-resume-service
 ```
 
-## Related Repositories
+### Run Container
 
-- Backend Monorepo: [Kata-rahul15/TalentPrep-Microservices](https://github.com/Kata-rahul15/TalentPrep-Microservices)
-- Frontend Client: [Kata-rahul15/TalentPrep-Frontend](https://github.com/Kata-rahul15/TalentPrep-Frontend)
-- Sibling Services: [API Gateway](../api-gateway/README.md), [Authentication-Service](../Authentication-Service/README.md), [interview-service](../interview-service/README.md), [frontend](../frontend/README.md)
+```bash
+docker run -p 8082:8082 \
+  -e PORT=8082 \
+  --env-file .env \
+  talentprep-resume-service
+```
+
+The deployment environment must provide the required database, Redis, LLM, embedding, external job search, and storage configuration.
+
+## Security and Data Isolation
+
+- Resume and job-description resources are scoped to the authenticated user.
+- User identity is propagated through trusted API Gateway headers.
+- Internal Interview Service communication uses a dedicated shared-secret authentication mechanism.
+- Internal tokens are compared using constant-time comparison.
+- Resume content is treated as untrusted input in AI agent workflows.
+- AI agent tool invocation is bounded per request.
+- Resume files are stored through a configurable storage abstraction.
+- External API credentials and service secrets must be provided through environment configuration.
+
+The service is designed to receive browser traffic through the API Gateway and should not be directly exposed without the required identity and internal-authentication protections.
+
+## Related Components
+
+| Component | Responsibility |
+|---|---|
+| [TalentPrep Monorepo](https://github.com/Kata-rahul15/TalentPrep-Microservices) | Backend microservices and shared repository |
+| [API Gateway](../api-gateway/README.md) | Routing, identity validation, and request security |
+| [Authentication Service](../Authentication-Service/README.md) | Registration, authentication, token issuance, and account management |
+| [Interview Service](../interview-service/README.md) | AI interview preparation and interview session management |
+| [Frontend](../frontend/README.md) | React-based career platform interface |
+
+---
+
+**Part of TalentPrep — An AI-Powered, Microservices-Based Career Platform.**

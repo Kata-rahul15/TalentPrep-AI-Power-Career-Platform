@@ -1,87 +1,177 @@
 # TalentPrep Authentication Service
 
-Identity and access management microservice for TalentPrep, built with Java 17, Spring Boot, Spring Security, Spring Data JPA, Redis, OAuth2 Client, JJWT, Thymeleaf, and Brevo.
+**Identity and Access Management Microservice | Java 17 | Spring Boot**
 
-This service owns user registration, email OTP verification, BCrypt password hashing, password recovery, Google and GitHub OAuth2 login, HS256 JWT access token issuance, rotating refresh tokens persisted in the database, Redis-backed token revocation on logout, and role/permission modeling.
+The **Authentication Service** is the identity and access management component of [TalentPrep](https://github.com/Kata-rahul15/TalentPrep-Microservices), an AI-powered, microservices-based career platform.
+
+Built using Java 17 and Spring Boot, this service manages the complete authentication lifecycle, including user registration, email verification, secure credential management, OAuth2 authentication, JWT-based authorization, and session management.
+
+It implements a stateless access-token authentication mechanism with persistent, rotating refresh tokens, Redis-backed token revocation, and role-based access control (RBAC). The service also integrates with Google and GitHub for social authentication and Brevo for transactional email delivery.
+
+## Key Features
+
+### 1. User Registration and Email Verification
+
+- **User Registration:** Supports local account creation with email and password validation.
+- **Secure Password Storage:** Uses BCrypt password hashing to securely store user credentials.
+- **Email OTP Verification:** Generates a six-digit verification OTP and delivers it through Brevo.
+- **OTP Expiration:** Stores verification OTPs in Redis with a five-minute time-to-live (TTL).
+- **Account Verification:** Prevents unverified accounts from completing normal password-based login.
+- **OTP Resending:** Allows users to request a new verification OTP.
+
+### 2. JWT-Based Authentication and Session Management
+
+Implements a JWT-based authentication mechanism using the HS256 signing algorithm.
+
+- **Access Tokens:** Issues signed JWT access tokens with a 15-minute validity period.
+- **Refresh Tokens:** Generates refresh tokens with a seven-day validity period.
+- **Secure Cookie Management:** Delivers access and refresh tokens through HttpOnly cookies, reducing direct JavaScript access to authentication credentials.
+- **Refresh Token Rotation:** Replaces the existing refresh token whenever a refresh operation succeeds.
+- **Persistent Token Tracking:** Stores refresh-token records in the relational database to support token validation and revocation.
+- **Token Revocation:** Uses Redis to blacklist access tokens until their remaining validity expires.
+- **Logout:** Revokes the refresh token, blacklists the current access token, and clears authentication cookies.
+
+### 3. Password Recovery
+
+Provides a complete OTP-based password recovery workflow.
+
+- **Forgot Password:** Initiates password recovery for registered and verified accounts.
+- **Reset OTP Generation:** Generates a six-digit password reset OTP and stores it in Redis.
+- **Email Delivery:** Sends password recovery instructions through Brevo.
+- **OTP Validation:** Validates the submitted OTP before allowing password changes.
+- **Secure Password Updates:** Hashes the new password using BCrypt and prevents reuse of the current password.
+
+### 4. OAuth2 Social Authentication
+
+Supports third-party authentication through Google and GitHub using Spring Security OAuth2 Client.
+
+- **Google Login:** Allows users to authenticate using their Google accounts.
+- **GitHub Login:** Supports GitHub-based authentication.
+- **Account Management:** Automatically creates or updates user records after successful OAuth2 authentication.
+- **Email Resolution:** Handles GitHub accounts with private public-profile emails by retrieving the primary verified email through the GitHub API.
+- **Unified Authentication:** Issues the same access-token and refresh-token cookies used by local authentication.
+- **Authentication Handlers:** Uses dedicated OAuth2 success and failure handlers to manage authentication outcomes and frontend redirection.
+
+### 5. Role-Based Access Control (RBAC)
+
+Implements role and permission-based authorization using Spring Security.
+
+- **Role Management:** Defines `ROLE_USER` and `ROLE_ADMIN` roles.
+- **Permission Mapping:** Associates individual permissions with roles.
+- **Method-Level Security:** Uses Spring Security's `@EnableMethodSecurity` and `@PreAuthorize` annotations to enforce authorization rules.
+- **Authority-Based Access:** Populates authenticated authorities from JWT role claims.
+- **Protected Endpoints:** Provides role-specific endpoints to demonstrate and validate authorization behavior.
+
+### 6. Transactional Email Integration
+
+Integrates with the Brevo HTTP API to deliver application emails.
+
+- Registration verification emails.
+- Password reset OTP emails.
+- Welcome emails after successful account verification.
+- Thymeleaf-based HTML email templates for consistent email formatting.
+- Centralized email delivery through reusable service components.
 
 ## Role in TalentPrep Architecture
 
-`Authentication-Service` runs on port `8081` behind the [API Gateway](../api-gateway/README.md), which routes `/api/auth/**` requests to it and independently validates issued `AccessToken` cookies on protected routes across `Resume-RAG-Service` and `interview-service`.
+The Authentication Service is one of the backend microservices in TalentPrep and is responsible for user identity, authentication, and authorization.
 
-- **PostgreSQL / MySQL (`tbl_users`, `refresh_tokens`):** Persistent user accounts, OAuth provider metadata, roles, and revocable refresh tokens.
-- **Redis (`otp:{email}`, `blacklist :{token}`):** 5-minute TTL storage for email verification and password reset OTPs, plus remaining-TTL access token revocation entries checked by both `Authentication-Service` and `API Gateway`.
-- **Brevo HTTP API (`https://api.brevo.com/v3/smtp/email`):** Sends Thymeleaf-rendered HTML emails (`welcome.html`, `verify-otp.html`, `reset-password.html`).
-- **Google & GitHub OAuth2:** Social sign-in with automatic account creation/linking and GitHub primary verified email resolution via `https://api.github.com/user/emails`.
+It runs on port `8081` and operates behind the [API Gateway](../api-gateway/README.md).
 
-## Implemented Features
+The API Gateway acts as the application's external entry point and routes authentication requests to this service. It also validates access-token cookies on protected routes across the other backend services.
 
-### Authentication and Token Lifecycle
+**Core integrations:**
 
-- **Registration (`POST /api/auth/register`):** Validates unique email, generates a UUID `userId`, hashes the password with `BCryptPasswordEncoder`, assigns `ROLE_USER` (`AuthProvider.LOCAL`, `isAccountVerified=false`), sends a 6-digit OTP via Brevo, and stores the OTP in Redis with a 5-minute TTL.
-- **Login (`POST /api/auth/login`):** Authenticates via Spring Security `AuthenticationManager` + `CustomProfileService`, blocks unverified accounts (`403` with `errorCode: "ACCOUNT_NOT_VERIFIED"`), generates a 15-minute HS256 JWT `AccessToken` (claims: `sub` = email, `role`, `userId`) and a 7-day `RefreshToken`, and sets both as `HttpOnly` cookies (`AccessToken` on `/`, `RefreshToken` on `/api/auth`).
-- **Refresh Token Rotation (`POST /api/auth/refresh`):** Reads the `RefreshToken` cookie, verifies signature, expiry, and revocation status in `refresh_tokens`, marks the old token revoked, issues a new `RefreshToken` + `AccessToken`, and returns updated `HttpOnly` cookies.
-- **Logout (`POST /api/auth/logout`):** Blacklists the current `AccessToken` in Redis (`blacklist :<token>`) for its remaining validity duration, revokes the `RefreshToken` in the database, and clears both cookies (`maxAge=0`).
-- **Session Inspection (`GET /api/auth/profile`, `GET /api/auth/whoami`):** Returns authenticated user profile details or Spring Security principal info.
+- **API Gateway:** Routes `/api/auth/**` requests and validates JWT access tokens on protected application routes.
+- **Relational Database:** Stores user accounts, OAuth provider information, role assignments, and refresh-token records.
+- **Redis:** Stores temporary OTPs and access-token revocation entries.
+- **Brevo:** Handles transactional email delivery through its HTTP API.
+- **Google and GitHub:** Provide external OAuth2 authentication.
 
-### Email Verification and Password Recovery
+**Token and session responsibilities:**
 
-- **Verify Registration OTP (`POST /api/auth/send-verify-otp`):** Validates the 6-digit OTP from Redis, marks `isAccountVerified=true`, deletes the OTP, and sends a welcome email.
-- **Resend Verification OTP (`POST /api/auth/resend-otp`):** Issues and emails a fresh 6-digit verification OTP for unverified accounts.
-- **Forgot Password (`POST /api/auth/forgot-password`):** Requires a verified account, generates a 6-digit reset OTP, saves it in Redis (`otp:{email}`), and emails it via Brevo.
-- **Verify Reset OTP (`POST /api/auth/send-reset-otp`):** Validates the password reset OTP against Redis.
-- **Reset Password (`POST /api/auth/reset-password`):** Rejects reusing the current password and updates the BCrypt-hashed password in `tbl_users`.
+- The Authentication Service issues signed JWT access tokens.
+- Refresh tokens are persisted and managed by the Authentication Service.
+- The API Gateway independently validates access tokens before forwarding protected requests.
+- Redis-backed revocation entries allow revoked access tokens to be rejected before their natural expiration.
 
-### OAuth2 Social Login
+The service is designed to remain behind the API Gateway rather than being exposed as a direct public authentication endpoint.
 
-Configured in `SecurityConfig`, `OAuth2SuccessHandler`, and `OAuth2FailureHandler`:
+## Authentication and Token Lifecycle
 
-- Authorization endpoint base URI: `/api/auth/oauth2/authorization/{registrationId}` (`google`, `github`).
-- Redirection endpoint base URI: `/api/auth/login/oauth2/code/{registrationId}`.
-- For GitHub logins where the public profile email is null, `OAuth2SuccessHandler` calls `https://api.github.com/user/emails` using the OAuth2 access token to select the primary verified email.
-- Automatically creates or updates the `UserEntity` (`isAccountVerified=true`, `ROLE_USER`), issues `AccessToken` and `RefreshToken` cookies, and redirects to `${app.url-redirect}` (default `http://localhost:5173/home`).
-- `GET /api/auth/login` redirects cancelled OAuth flows to `${app.url-frontend}/login?oauth=cancelled`.
-- `OAuth2FailureHandler` handles OAuth authentication failures.
+The service follows two complementary authentication workflows.
 
-### Role-Based Access Control (RBAC)
+**Local authentication:**
 
-- `Role` enum: `ROLE_USER` (`VIEW_USERS`) and `ROLE_ADMIN` (`VIEW_ADMIN`, `VIEW_USERS`).
-- `@EnableMethodSecurity` enabled in `SecurityConfig`; `JwtFilter` populates authorities (`ROLE_*` and permission names) from the JWT `role` claim.
-- `RoleController` exposes `/roles`, `/roles/user`, and `/roles/guests` protected by `@PreAuthorize` authority checks.
+1. A user registers using an email address and password.
+2. The service validates the registration request and stores the BCrypt-hashed password.
+3. A verification OTP is generated, stored in Redis, and sent through Brevo.
+4. The user verifies their email address using the OTP.
+5. Once verified, the user can authenticate using their credentials.
+6. The service issues an access token and a refresh token through HttpOnly cookies.
+7. When the access token expires, the client can request a refresh operation.
+8. The existing refresh token is revoked and replaced with a newly issued refresh token.
+9. During logout, the access token is blacklisted, the refresh token is revoked, and authentication cookies are cleared.
+
+**OAuth2 authentication:**
+
+1. The user selects Google or GitHub authentication.
+2. Spring Security initiates the OAuth2 authorization flow.
+3. The selected provider authenticates the user.
+4. The OAuth2 success handler resolves the user's identity and email.
+5. The service creates or updates the corresponding user record.
+6. Access and refresh tokens are issued through HttpOnly cookies.
+7. The user is redirected to the configured frontend URL.
 
 ## REST API Reference
 
-| Method | Path | Auth Required | Purpose |
-|---|---|---|---|
-| `GET` | `/api/auth/health` | No | Health check (`"Authentication Service Running!"`) |
-| `POST` | `/api/auth/register` | No | Register local user and send verification OTP |
-| `POST` | `/api/auth/login` | No | Authenticate credentials and set `AccessToken` + `RefreshToken` cookies |
-| `GET` | `/api/auth/login` | No | Redirect cancelled OAuth2 login to frontend |
-| `POST` | `/api/auth/logout` | Cookie-based | Blacklist access token, revoke refresh token, clear auth cookies |
-| `POST` | `/api/auth/refresh` | `RefreshToken` cookie | Rotate refresh token and reissue `AccessToken` + `RefreshToken` cookies |
-| `POST` | `/api/auth/send-verify-otp` | No | Verify registration email OTP and send welcome email |
-| `POST` | `/api/auth/resend-otp` | No | Resend registration verification OTP |
-| `POST` | `/api/auth/forgot-password` | No | Send password reset OTP to verified email |
-| `POST` | `/api/auth/send-reset-otp` | No | Verify password reset OTP |
-| `POST` | `/api/auth/reset-password` | No | Update user password |
-| `GET` | `/api/auth/profile` | Authenticated | Get `username` and `email` for authenticated user |
-| `GET` | `/api/auth/whoami` | Optional | Return authentication class and principal name |
-| `GET` | `/api/auth/oauth2/authorization/{provider}` | No | Initiate `google` or `github` OAuth2 login |
-| `POST` | `/roles` | `VIEW_ADMIN` | Admin authority check endpoint |
-| `GET` | `/roles/user` | `VIEW_USERS` | User authority check endpoint |
-| `GET` | `/roles/guests` | `VIEW_USERS` + `VIEW_ADMIN` | Combined authority check endpoint |
+All authentication endpoints are exposed through the API Gateway under `/api/auth/**`.
 
-> Note: CSRF is disabled on `Authentication-Service` itself because CSRF double-submit protection is enforced at the [API Gateway](../api-gateway/README.md). Keep `Authentication-Service` private behind the gateway.
+| Method | Endpoint | Authentication | Description |
+|---|---|---|---|
+| GET | `/api/auth/health` | Public | Authentication service health check |
+| POST | `/api/auth/register` | Public | Register a new user and send verification OTP |
+| POST | `/api/auth/login` | Public | Authenticate credentials and issue tokens |
+| GET | `/api/auth/login` | Public | Handle cancelled OAuth2 login redirection |
+| POST | `/api/auth/logout` | Cookie-based | Revoke tokens and clear authentication cookies |
+| POST | `/api/auth/refresh` | Refresh token cookie | Rotate refresh token and issue a new access token |
+| POST | `/api/auth/send-verify-otp` | Public | Verify registration OTP |
+| POST | `/api/auth/resend-otp` | Public | Resend registration verification OTP |
+| POST | `/api/auth/forgot-password` | Public | Initiate password recovery |
+| POST | `/api/auth/send-reset-otp` | Public | Validate password reset OTP |
+| POST | `/api/auth/reset-password` | Public | Update the user's password |
+| GET | `/api/auth/profile` | Authenticated | Retrieve authenticated user profile |
+| GET | `/api/auth/whoami` | Optional | Inspect authentication principal information |
+| GET | `/api/auth/oauth2/authorization/{provider}` | Public | Initiate Google or GitHub OAuth2 login |
+
+**Role and permission endpoints**
+
+| Method | Endpoint | Required Authority | Description |
+|---|---|---|---|
+| POST | `/roles` | `VIEW_ADMIN` | Admin authorization check |
+| GET | `/roles/user` | `VIEW_USERS` | User authorization check |
+| GET | `/roles/guests` | `VIEW_USERS` and `VIEW_ADMIN` | Combined authority check |
 
 ## Technology Stack
 
-- **Language & Runtime:** Java 17
-- **Framework:** Spring Boot `4.0.3` (WebMVC, Security, Data JPA, Validation, OAuth2 Client, Data Redis, Mail, Thymeleaf)
-- **JWT:** `io.jsonwebtoken` (`jjwt-api`, `jjwt-impl`, `jjwt-jackson` `0.11.5`), HS256
-- **Databases:** PostgreSQL (`org.postgresql:postgresql`) and MySQL (`com.mysql:mysql-connector-j`) drivers included; Hibernate `ddl-auto: update`
-- **Cache / Token Store:** Redis
-- **Email Delivery:** Brevo HTTP v3 API via Spring `RestClient` + Thymeleaf HTML templates
-- **Utilities:** Lombok
-- **Build:** Maven Wrapper (`./mvnw`)
+| Category | Technologies |
+|---|---|
+| Language | Java 17 |
+| Backend Framework | Spring Boot 4.0.3 |
+| Web Framework | Spring WebMVC |
+| Security | Spring Security |
+| Authentication | JWT, JJWT, OAuth2 Client |
+| Authorization | Role-Based Access Control, Method Security |
+| Password Hashing | BCrypt |
+| Persistence | Spring Data JPA, Hibernate |
+| Databases | PostgreSQL / MySQL drivers |
+| Caching and Revocation | Redis, Spring Data Redis |
+| Email Delivery | Brevo HTTP API |
+| Email Templates | Thymeleaf |
+| HTTP Communication | Spring RestClient |
+| Build Tool | Maven |
+| Utilities | Lombok |
+| Deployment | Docker |
 
 ## Project Structure
 
@@ -141,45 +231,76 @@ Authentication-Service/
 
 ## Configuration
 
-| Variable | Description | Default / Notes |
-|---|---|---|
-| `SPRING_PROFILES_ACTIVE` | Active Spring profile | `local` |
-| `db_url` | JDBC URL (PostgreSQL or MySQL) | Required |
-| `db_username` | Database username | Required |
-| `db_password` | Database password | Required |
-| `redis_host` | Redis host | Required |
-| `redis_port` | Redis port | Required |
-| `redis_username` | Redis username | Required |
-| `redis_password` | Redis password | Required |
-| `jwt_secret_key` | HS256 signing secret (must match API Gateway) | Required |
-| `BREVO_API_KEY` | Brevo v3 API key (`brevo.api-key`) | Required for sending emails |
-| `brevo.sender.email` | Sender email address property | Configurable (`brevo.sender.email`) |
-| `brevo.sender.name` | Sender display name property | `TalentPrep` |
-| `google_client_id` | Google OAuth2 client ID | Required for Google login |
-| `google_client_secret` | Google OAuth2 client secret | Required for Google login |
-| `github_client_id` | GitHub OAuth2 client ID | Required for GitHub login |
-| `github_client_secret` | GitHub OAuth2 client secret | Required for GitHub login |
-| `baseUrl` | External OAuth2 redirect base URL | `http://localhost:8080/api/auth` (Google default) |
-| `Url_redirect` | Post-OAuth2 success redirect URL | `http://localhost:5173/home` |
-| `Url_frontend` | Frontend origin for cancelled OAuth redirect | `http://localhost:5173` |
-| `AUTH_COOKIE_SECURE` | `Secure` attribute on auth cookies | `true` |
-| `AUTH_COOKIE_SAME_SITE` | `SameSite` attribute on auth cookies | `None` |
+The service uses environment-based configuration to manage database connectivity, Redis, JWT signing, email delivery, and OAuth2 credentials.
 
-For local plain-HTTP development, set `AUTH_COOKIE_SECURE=false` and `AUTH_COOKIE_SAME_SITE=Lax`.
+| Environment Variable / Property | Description |
+|---|---|
+| `SPRING_PROFILES_ACTIVE` | Active Spring profile (default: `local`) |
+| `db_url` | Relational database JDBC URL |
+| `db_username` | Database username |
+| `db_password` | Database password |
+| `redis_host` | Redis server hostname |
+| `redis_port` | Redis server port |
+| `redis_username` | Redis username |
+| `redis_password` | Redis password |
+| `jwt_secret_key` | HS256 signing secret shared with the API Gateway |
+| `BREVO_API_KEY` | Brevo API key |
+| `brevo.sender.email` | Configured sender email address |
+| `brevo.sender.name` | Sender display name |
+| `google_client_id` | Google OAuth2 client ID |
+| `google_client_secret` | Google OAuth2 client secret |
+| `github_client_id` | GitHub OAuth2 client ID |
+| `github_client_secret` | GitHub OAuth2 client secret |
+| `baseUrl` | External OAuth2 redirect base URL |
+| `Url_redirect` | Frontend URL after successful OAuth2 authentication |
+| `Url_frontend` | Frontend origin used for cancelled OAuth2 login redirection |
+| `AUTH_COOKIE_SECURE` | Controls the Secure attribute on authentication cookies |
+| `AUTH_COOKIE_SAME_SITE` | Configures the SameSite cookie attribute |
 
-## Local Development and Build
+**Cookie configuration:**
+
+For production HTTPS deployments:
+
+- `AUTH_COOKIE_SECURE=true`
+- `AUTH_COOKIE_SAME_SITE=None`
+
+For local plain-HTTP development:
+
+- `AUTH_COOKIE_SECURE=false`
+- `AUTH_COOKIE_SAME_SITE=Lax`
+
+The JWT signing secret must match the API Gateway configuration so that issued tokens can be validated consistently.
+
+Do not commit API keys, OAuth2 client secrets, database credentials, or JWT signing secrets to version control.
+
+## Local Development
 
 ### Prerequisites
 
 - Java 17
-- PostgreSQL or MySQL database
-- Redis instance
-- Brevo API key (and Google/GitHub OAuth2 credentials if testing social login)
+- Maven (or the included Maven Wrapper)
+- PostgreSQL or MySQL
+- Redis
+- Brevo API credentials
+- Google and GitHub OAuth2 credentials (for social login)
 
-### Run Tests and Build
+### Clone the Repository
+
+```bash
+git clone https://github.com/Kata-rahul15/TalentPrep-Microservices.git
+
+cd TalentPrep-Microservices/Authentication-Service
+```
+
+### Run Tests
 
 ```bash
 ./mvnw test
+```
+
+### Build the Application
+
+```bash
 ./mvnw clean package
 ```
 
@@ -189,19 +310,55 @@ For local plain-HTTP development, set `AUTH_COOKIE_SECURE=false` and `AUTH_COOKI
 ./mvnw spring-boot:run
 ```
 
-The service listens on port `8081` as configured in `application.yml`.
+The service listens on port `8081` according to its application configuration.
 
-### Docker Deployment
+## Docker Deployment
 
-`Dockerfile` uses `maven:3.9.11-eclipse-temurin-17` to build `target/Auth-service.jar` and runs it with `eclipse-temurin:17-jdk` (`EXPOSE 8080`, override `SERVER_PORT` or `server.port` as needed for your deployment platform).
+The service includes a Dockerfile that builds the Spring Boot application using Maven and Java 17, then runs the packaged application in a Java 17 runtime environment.
+
+### Build Docker Image
 
 ```bash
 docker build -t talentprep-auth-service .
-docker run -p 8081:8081 --env-file .env -e SERVER_PORT=8081 talentprep-auth-service
 ```
 
-## Related Repositories
+### Run Docker Container
 
-- Backend Monorepo: [Kata-rahul15/TalentPrep-Microservices](https://github.com/Kata-rahul15/TalentPrep-Microservices)
-- Frontend Client: [Kata-rahul15/TalentPrep-Frontend](https://github.com/Kata-rahul15/TalentPrep-Frontend)
-- Sibling Services: [API Gateway](../api-gateway/README.md), [Resume-RAG-Service](../Resume-RAG-Service/README.md), [interview-service](../interview-service/README.md), [frontend](../frontend/README.md)
+```bash
+docker run -p 8081:8081 \
+  --env-file .env \
+  -e SERVER_PORT=8081 \
+  talentprep-auth-service
+```
+
+The deployment environment must provide the required database, Redis, JWT, email, and OAuth2 configuration.
+
+## Security Considerations
+
+- Passwords are stored using BCrypt hashing rather than plaintext storage.
+- JWT access tokens are digitally signed using HS256.
+- Refresh tokens are persisted to support revocation and rotation.
+- Access tokens are revoked through Redis-backed blacklist entries.
+- Authentication credentials are transported through HttpOnly cookies.
+- Email verification is required for local password-based login.
+- OAuth2 authentication is handled through Spring Security.
+- Role and permission checks are enforced using Spring Security method-level authorization.
+- The Authentication Service is intended to operate behind the API Gateway.
+
+CSRF protection is handled at the API Gateway using its cookie-based double-submit protection mechanism. CSRF is disabled within the Authentication Service itself, so the service should not be exposed directly to untrusted public traffic.
+
+## Related Components
+
+TalentPrep follows a microservices-based architecture, with each backend service responsible for a distinct application domain.
+
+| Component | Responsibility |
+|---|---|
+| [TalentPrep Monorepo](https://github.com/Kata-rahul15/TalentPrep-Microservices) | Backend microservices and shared project structure |
+| [API Gateway](../api-gateway/README.md) | Centralized routing, JWT validation, and request security |
+| [Resume-RAG-Service](../Resume-RAG-Service/README.md) | Resume processing, AI-powered career assistance, and job search |
+| [Interview Service](../interview-service/README.md) | Interview preparation and interview session management |
+| [Frontend](../frontend/README.md) | React-based user interface |
+
+---
+
+**Part of TalentPrep — An AI-Powered, Microservices-Based Career Platform.**

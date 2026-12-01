@@ -1,5 +1,3 @@
-<div align="center">
-
 # TalentPrep
 
 **AI-Powered Career Preparation, Resume Intelligence, Job Discovery, and Interview Simulation Platform**
@@ -10,151 +8,273 @@
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=000)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat-square&logo=typescript&logoColor=fff)](https://www.typescriptlang.org/)
 
-TalentPrep helps candidates analyze and build ATS-ready resumes, discover relevant roles grounded in their experience, chat with a tool-using AI career agent, and practice multi-round technical and coding interviews through a unified microservices platform.
+TalentPrep is a microservices-based career preparation platform that brings together **AI-powered resume analysis, resume building, personalized job discovery, career guidance, and interactive technical interviews**.
 
-[UI Showcase](#product-ui-showcase) · [Capabilities](#core-capabilities) · [Architecture](#system-architecture) · [Tech Stack](#technology-stack) · [Services](#service-documentation) · [Getting Started](#getting-started) · [Frontend Repo](https://github.com/Kata-rahul15/TalentPrep-Frontend)
+Candidates can understand and improve their resumes, discover opportunities aligned with their experience, receive context-aware career guidance, and practice technical and coding interviews through one integrated platform.
 
-</div>
+The system combines a React frontend with four independently structured Spring Boot services, centralized API security, asynchronous processing, vector-based retrieval, and external AI and job-search integrations.
 
----
-
-## Product UI Showcase
-
-> **Screenshot slots ready:** No live UI screenshots are currently committed in this repository. Once captured from your running frontend, place the PNGs in `assets/screenshots/` and embed them directly in the slots below (a ready-to-paste gallery table is included at the bottom of this section).
-
-### 1. Authenticated Workspace (`/home`)
-*Primary dashboard greeting the signed-in candidate with live ATS score status, active resume overview, and direct entry cards for Resume Analysis, Job Discovery, and AI Interviews.*
-
-- **Capture target:** `assets/screenshots/01-workspace-home.png` (recommended wide 1440×900 capture)
-
-### 2. Resume Dashboard & ATS Evaluation (`/resume`, `/resume/evaluation`)
-*Displays parsed candidate sections alongside a structured ATS score breakdown (Overall, ATS, Keyword Match, Formatting, Technical Skills, Experience, Education), missing keywords, and prioritized improvement suggestions.*
-
-- **Capture target:** `assets/screenshots/02-ats-evaluation.png`
-
-### 3. Visual Resume Builder (`/resume/builder`)
-*Section-by-section editor with live preview, drag/order and visibility controls, undo/redo history, 6 templates (`Classic`, `Contemporary`, `Executive`, `Minimal`, `Modern`, `Technical`), version restoration, and client-side PDF export.*
-
-- **Capture target:** `assets/screenshots/03-resume-builder.png`
-
-### 4. Personalized Job Discovery & Job Matching (`/jobs`, `/resume/job-match`)
-*Combines **AI Find Jobs for Me** (powered by resume-derived target roles) with manual Google Jobs search, skill-overlap matching, and detailed job-description gap reports.*
-
-- **Capture target:** `assets/screenshots/04-job-discovery.png`
-
-### 5. AI Career Agent (`/agent`)
-*Interactive career assistant grounded in the candidate's structured resume profile, `pgvector` semantic evidence, and live job search tools, displaying transparent tool-invocation traces.*
-
-- **Capture target:** `assets/screenshots/05-ai-career-agent.png`
-
-### 6. AI Interview Studio & Coding Workspace (`/interview`, `/interview/:sessionId`)
-*Curated practice tracks (`Technical`, `System Design`, `Coding`, `HR`), pre-interview camera/mic setup, real-time STOMP interview room with speech synthesis/recognition, expandable System Design whiteboard, and embedded Monaco Editor coding rounds with sandboxed test execution.*
-
-- **Capture target:** `assets/screenshots/06-interview-room.png` and `assets/screenshots/07-coding-workspace.png`
-
-<details>
-<summary>Recommended Screenshot Checklist & Target Paths</summary>
-
-| Order | Screen | Route | Recommended File Path |
-|---|---|---|---|
-| 1 | Authenticated Dashboard | `/home` | `assets/screenshots/01-workspace-home.png` |
-| 2 | ATS Score & Breakdown | `/resume/evaluation` | `assets/screenshots/02-ats-evaluation.png` |
-| 3 | Resume Builder & Preview | `/resume/builder` | `assets/screenshots/03-resume-builder.png` |
-| 4 | Job Search & AI Recommendations | `/jobs` | `assets/screenshots/04-job-discovery.png` |
-| 5 | AI Career Agent Chat | `/agent` | `assets/screenshots/05-ai-career-agent.png` |
-| 6 | Interview Studio Room | `/interview/:sessionId` | `assets/screenshots/06-interview-room.png` |
-| 7 | Live Coding Workspace (Monaco) | `/interview/:sessionId` or `/interview-preview` | `assets/screenshots/07-coding-workspace.png` |
-
-</details>
+[Product Showcase](#product-showcase) · [Core Features](#core-features) · [Architecture](#system-architecture) · [Technology Stack](#technology-stack) · [Microservices](#microservices) · [Getting Started](#getting-started)
 
 ---
 
-## Core Capabilities
+## Product Showcase
 
-### Resume Intelligence & Builder
-- **Async Parsing & Single-Shot Analysis:** Accepts PDF, DOC, and DOCX uploads (up to 10 MB), extracts text with Apache Tika, and runs a structured LLM pass (`openai/gpt-oss-120b` via Groq) to extract contact details, experience, projects, skills, certifications, general ATS scores, and up to two target roles.
-- **Fast DB-Backed Reads:** Subsequent dashboard, details, and ATS evaluation views query PostgreSQL directly without triggering redundant LLM calls.
-- **Resume Builder & Versioning:** Interactive editor with 6 templates, `localStorage` draft recovery, server-side version snapshots (`POST /api/resumes/{id}/versions`), and PDF export (`jsPDF` + `html2canvas`).
+The following screenshots are intended to demonstrate the main user-facing capabilities. Add your actual application screenshots to `assets/screenshots/` and use the corresponding paths below.
 
-### Job Discovery & Matching
-- **AI Find Jobs for Me:** Queries SerpApi Google Jobs using the active resume's persisted target roles, caches responses in Redis (30-minute default TTL), and merges/deduplicates listings.
-- **Manual Search & Job Details:** Role, location, and recency search with Redis cache-aside lookup and single-job detail retrieval.
-- **Resume-to-JD Matching:** Async matching pipeline comparing saved job descriptions against vector-indexed resume evidence with weighted scoring (60% required skills, 20% preferred skills, 20% responsibilities).
+### 1. Career Dashboard
 
-### AI Career Agent & RAG
-- **Vector-Grounded Q&A:** Chunks resume text, embeds with Google Gemini (`gemini-embedding-001`, 768 dimensions), indexes into PostgreSQL `pgvector`, and answers questions grounded in retrieved evidence.
-- **Tool-Using Career Agent:** Uses Groq (`qwen/qwen3.8-27b`) with 5 server-side tools (`getResumeProfile`, `searchResumeEvidence`, `searchJobs`, `findJobsForMe`, `getJobDetails`), bounded 12-turn PostgreSQL memory, and read-only edit suggestions.
+Overview of the candidate's workspace, resume status, ATS score, and entry points to the platform's career preparation features.
 
-### AI Interview Studio (V1)
-- **Multi-Round Sessions:** Supports `TECHNICAL`, `CODING`, `PROJECT`, `SYSTEM_DESIGN`, and `BEHAVIORAL` rounds across `EASY`, `MEDIUM`, `HARD`, and `MIXED` difficulties with server-enforced session timers.
-- **Real-Time Hybrid REST + STOMP Pipeline:** Streams interview commands and events over `/ws/interviews` while parallel background workers handle answer evaluation, follow-up decisions, and next-question preparation.
-- **Live Coding Execution:** Embedded Monaco Editor supporting Java (`openjdk-25`), Python (`python-3.14`), C++ (`g++-15`), JavaScript (`nodejs-24`), TypeScript (`typescript-deno`), and C (`gcc-15`), deterministically judged against visible and hidden test cases via OnlineCompiler.io.
-- **Browser Voice & Post-Interview Review:** Client-side Web Speech API speech recognition and browser TTS (with text editing fallback), plus full transcripts, detailed reviews, and performance reports. *(Note: voice capture relies on browser Web Speech API rather than server-side Whisper transcription.)*
+![TalentPrep Dashboard](assets/screenshots/dashboard.png)
 
-### Security & Service Readiness
-- **Zero-Trust Perimeter:** Dual `HttpOnly` cookie session flow (15-minute `AccessToken`, 7-day rotating `RefreshToken`), double-submit CSRF protection (`X-XSRF-TOKEN`), and fail-closed Redis JWT blacklisting (`503` if Redis is unavailable).
-- **OAuth2 & OTP Verification:** Email OTP registration and password reset via Brevo HTTP API, plus Google and GitHub OAuth2 login.
-- **Service Wake-Up Screen:** Gateway-coordinated readiness polling (`POST /api/system/wakeup`, `GET /api/system/wakeup/status`) across all backend services before guest login.
+### 2. Resume Analysis & ATS Evaluation
+
+Structured resume analysis with ATS scoring, keyword coverage, technical skills, missing keywords, and actionable improvement suggestions.
+
+![Resume Analysis](assets/screenshots/resume-analysis.png)
+
+### 3. Visual Resume Builder
+
+Section-based resume editor with live preview, multiple templates, editing controls, version history, and PDF export.
+
+![Resume Builder](assets/screenshots/resume-builder.png)
+
+### 4. Job Discovery & Matching
+
+Discover job opportunities using resume-derived target roles or manual search, and evaluate how well a resume aligns with a job description.
+
+![Job Discovery](assets/screenshots/job-discovery.png)
+
+### 5. AI Career Agent
+
+An AI-powered career assistant that uses structured resume information, semantic resume retrieval, and job-search tools to provide contextual guidance.
+
+![AI Career Agent](assets/screenshots/career-agent.png)
+
+### 6. AI Interview Studio
+
+Interactive interview sessions with multiple interview categories, real-time communication, browser-based voice interaction, and coding assessments.
+
+![Interview Studio](assets/screenshots/interview-studio.png)
+
+> **Screenshot note:** These image paths are placeholders until the corresponding PNG files are added to the repository. GitHub will display the images once the files exist.
+
+---
+
+## Core Features
+
+### 1. Resume Intelligence & ATS Analysis
+
+Transform uploaded resumes into structured candidate profiles.
+
+- **Multiple Document Formats:** Upload PDF, DOC, and DOCX resumes, with a 10 MB upload limit.
+- **Automated Parsing:** Apache Tika extracts document text for downstream processing.
+- **AI-Powered Analysis:** Groq-hosted LLM processing extracts candidate details, education, experience, projects, skills, and certifications.
+- **ATS Evaluation:** Generates an overall ATS score and supporting evaluation metrics, including keyword match, formatting, technical skills, experience, and education.
+- **Improvement Recommendations:** Identifies missing keywords and areas where the resume can be strengthened.
+- **Target Role Identification:** Generates up to two target roles based on the candidate's resume.
+- **Efficient Data Retrieval:** Stores structured analysis in the database so subsequent dashboard and evaluation requests do not need to repeat the original analysis.
+
+### 2. Visual Resume Builder
+
+Create and customize resumes using structured candidate information.
+
+- Section-based resume editing.
+- Live resume preview.
+- Drag-and-order and section visibility controls.
+- Six templates: Classic, Contemporary, Executive, Minimal, Modern, and Technical.
+- Undo and redo editing history.
+- Local draft recovery.
+- Server-side resume version snapshots and restoration.
+- Client-side PDF generation using jsPDF and html2canvas.
+
+### 3. Personalized Job Discovery
+
+Discover opportunities using resume-derived career information or manual search.
+
+- **AI Find Jobs for Me:** Uses target roles extracted from the candidate's resume to search for relevant opportunities.
+- **Google Jobs Integration:** Retrieves job listings through SerpApi.
+- **Manual Job Search:** Search using role, location, and recency filters.
+- **Redis Caching:** Uses cache-aside retrieval to reduce repeated external job-search requests.
+- **Result Processing:** Merges and deduplicates listings across target-role searches.
+- **Job Details:** Supports retrieving individual job information.
+
+### 4. Resume-to-Job Matching
+
+Evaluate how closely a candidate's resume aligns with a job description.
+
+- Save and manage job descriptions.
+- Asynchronous resume-to-job matching.
+- Semantic retrieval of relevant resume evidence using pgvector.
+- Weighted evaluation across three dimensions:
+  - Required skills: 60%
+  - Preferred skills: 20%
+  - Responsibilities: 20%
+- Identify skill gaps and areas requiring improvement.
+
+### 5. AI Career Agent & Retrieval-Augmented Generation
+
+A tool-using AI assistant that provides career guidance grounded in the candidate's actual resume information.
+
+- **Vector-Based Resume Retrieval:** Splits resume content into chunks and generates embeddings using Google Gemini.
+- **Semantic Search:** Stores and retrieves resume embeddings through PostgreSQL with pgvector.
+- **Context-Aware Responses:** Uses retrieved resume evidence to answer candidate-specific questions.
+- **Tool Calling:** Uses server-side tools to retrieve structured resume information and access job-search capabilities.
+- **Career Guidance:** Supports resume improvement, skill-gap identification, and role exploration.
+- **Job Search Integration:** Can search jobs, find opportunities based on the resume, and retrieve job details.
+- **Conversation Memory:** Maintains bounded conversation history using PostgreSQL-backed storage.
+- **Read-Only Suggestions:** Provides recommendations without directly modifying the candidate's resume.
+
+The Career Agent uses five tools:
+
+| Tool | Responsibility |
+|---|---|
+| `getResumeProfile` | Retrieves the structured resume profile |
+| `searchResumeEvidence` | Searches relevant resume content |
+| `searchJobs` | Searches jobs using supplied criteria |
+| `findJobsForMe` | Discovers jobs using resume-derived target roles |
+| `getJobDetails` | Retrieves details for an individual job |
+
+### 6. AI Interview Studio
+
+Practice technical interviews through adaptive, real-time interview sessions.
+
+- **Multiple Interview Categories:** Technical, Coding, Project, System Design, and Behavioral.
+- **Difficulty Levels:** Easy, Medium, Hard, and Mixed.
+- **Server-Controlled Sessions:** Session lifecycle, question progression, and time limits are managed by the backend.
+- **Resume-Aware Context:** Interview preparation can use candidate resume information.
+- **Hybrid Communication:** REST APIs manage session operations while STOMP over WebSocket handles real-time interview communication.
+- **Asynchronous AI Processing:** Background workers handle answer evaluation, follow-up decisions, and next-question preparation.
+- **Coding Workspace:** Monaco Editor integration for programming assessments.
+- **External Code Execution:** OnlineCompiler.io executes submitted code against visible and hidden test cases.
+- **Browser Voice Interaction:** Web Speech API supports speech recognition, with browser text-to-speech for spoken questions.
+- **Post-Interview Review:** Provides transcripts, evaluations, and performance reports.
+
+Supported coding execution environments:
+
+| Language | Execution Environment |
+|---|---|
+| Java | `openjdk-25` |
+| Python | `python-3.14` |
+| C++ | `g++-15` |
+| JavaScript | `nodejs-24` |
+| TypeScript | `typescript-deno` |
+| C | `gcc-15` |
+
+Voice recognition is browser-based through the Web Speech API; server-side Whisper transcription is not currently part of this implementation.
+
+### 7. Centralized Security & Authentication
+
+The API Gateway and Authentication-Service work together to secure communication between the frontend and backend services.
+
+- Email-based registration and OTP verification.
+- Password recovery using email OTP.
+- Google and GitHub OAuth2 login.
+- JWT-based authentication.
+- Short-lived access tokens and rotating refresh tokens.
+- HttpOnly authentication cookies.
+- Redis-backed access-token revocation.
+- Role-based access control.
+- Double-submit cookie CSRF protection at the gateway.
+- CORS configuration for the frontend.
+- Trusted identity header propagation to downstream services.
+
+### 8. Service Wake-Up & Readiness Monitoring
+
+The API Gateway coordinates backend service wake-up and readiness monitoring.
+
+- Asynchronous health probes for Authentication, Resume, and Interview services.
+- Independent readiness tracking for each service.
+- Exponential retry backoff with jitter.
+- Configurable connection timeouts and monitoring duration.
+- Readiness states: `NOT_STARTED`, `WAKING`, `READY`, and `UNAVAILABLE`.
+- Frontend-accessible wake-up and status endpoints.
+
+This is particularly useful for deployments where backend services may take time to start after inactivity.
 
 ---
 
 ## System Architecture
 
+TalentPrep follows a microservices architecture in which each backend service owns a distinct business responsibility. The API Gateway acts as the single public backend entry point and routes requests to the appropriate service.
+
 ```mermaid
 flowchart TB
-    Client["React 19 + Vite SPA (:5173)"]
-    Gateway["API Gateway (:8080)<br/>Spring Cloud Gateway WebFlux<br/>JWT Filter · CSRF · CORS · Wake-up"]
+    Client["React 19 Frontend"]
 
-    Auth["Authentication-Service (:8081)<br/>Spring Boot 4.0.3 · Security · OAuth2"]
-    Resume["Resume-RAG-Service (:8082)<br/>Spring Boot 4.1.0 · Spring AI · Tika"]
-    Interview["Interview-Service (:8083)<br/>Spring Boot 4.1.0 · Spring AI · STOMP"]
+    Gateway["API Gateway<br/>Spring Cloud Gateway WebFlux<br/>Routing · Security · CSRF · Readiness"]
 
-    AuthDB[("Auth DB<br/>PostgreSQL / MySQL")]
-    ResumeDB[("Resume DB<br/>PostgreSQL + pgvector")]
-    InterviewDB[("Interview DB<br/>PostgreSQL")]
-    Redis[("Redis (:6379)<br/>Blacklist · OTP · Job Cache")]
+    Auth["Authentication-Service<br/>JWT · OAuth2 · OTP · RBAC"]
+    Resume["Resume-RAG-Service<br/>Resume AI · RAG · Jobs · Career Agent"]
+    Interview["Interview-Service<br/>AI Interviews · STOMP · Coding"]
 
-    Brevo["Brevo Email API &<br/>Google / GitHub OAuth2"]
-    Groq["Groq Cloud LLM<br/>(gpt-oss-120b / qwen3.8-27b)"]
-    Gemini["Google Gemini<br/>(gemini-embedding-001)"]
-    SerpApi["SerpApi Google Jobs &<br/>Supabase / Local Storage"]
-    Compiler["OnlineCompiler.io<br/>Code Sandbox"]
+    AuthDB[("Authentication Database")]
+    ResumeDB[("PostgreSQL + pgvector")]
+    InterviewDB[("Interview Database")]
+    Redis[("Redis<br/>Revocation · OTP · Job Cache")]
 
-    Client -->|"HTTPS REST (Cookies + CSRF)"| Gateway
-    Client -->|"WSS / WS (STOMP /ws/interviews)"| Gateway
+    Groq["Groq Cloud<br/>LLM Inference"]
+    Gemini["Google Gemini<br/>Embeddings"]
+    SerpApi["SerpApi<br/>Google Jobs"]
+    Brevo["Brevo<br/>Email API"]
+    Compiler["OnlineCompiler.io<br/>Code Execution"]
+    Storage["Supabase Storage<br/>Resume Files"]
 
-    Gateway -->|"/api/auth/**"| Auth
-    Gateway -->|"/api/resumes/**, /api/job-descriptions/**"| Resume
-    Gateway -->|"/api/interviews/**, /ws/interviews/**"| Interview
+    Client -->|"HTTPS REST"| Gateway
+    Client -->|"WSS / STOMP"| Gateway
 
-    Interview -->|"OpenFeign (X-Internal-Service-Token)"| Resume
+    Gateway --> Auth
+    Gateway --> Resume
+    Gateway --> Interview
+    Gateway -.->|"Token revocation checks"| Redis
 
     Auth --> AuthDB
     Auth --> Redis
     Auth --> Brevo
-
-    Gateway -.->|"Revocation Check"| Redis
 
     Resume --> ResumeDB
     Resume --> Redis
     Resume --> Groq
     Resume --> Gemini
     Resume --> SerpApi
+    Resume --> Storage
 
     Interview --> InterviewDB
     Interview --> Groq
     Interview --> Compiler
+    Interview -->|"OpenFeign"| Resume
 ```
 
-### Component Roles
+### Service Responsibilities
 
-| Component | Role |
+| Component | Responsibility |
 |---|---|
-| **Frontend (`TalentForgeAI`)** | React 19 SPA serving the workspace UI, resume builder, job explorer, AI agent chat, and STOMP/Monaco interview room via the API Gateway. |
-| **API Gateway (`:8080`)** | Single public ingress validating `AccessToken` cookies against Redis, enforcing double-submit CSRF, injecting `X-Authenticated-User-Id` headers, and monitoring service readiness. |
-| **Authentication-Service (`:8081`)** | Manages local registration, OTP verification, password recovery, Google/GitHub OAuth2, JWT issuance, rotating refresh tokens, and Redis access-token revocation. |
-| **Resume-RAG-Service (`:8082`)** | Handles resume ingestion (Apache Tika + Groq), `pgvector` embeddings (Gemini), RAG/Career Agent tools, ATS analysis, job matching, builder/versions, and cached SerpApi job search. |
-| **Interview-Service (`:8083`)** | Orchestrates multi-round AI interviews over REST and STOMP WebSockets, runs async evaluation/follow-up workers, integrates with `Resume-RAG-Service` via OpenFeign, and grades code via OnlineCompiler.io. |
+| **React Frontend** | Provides the user interface for authentication, resume management, job discovery, AI career assistance, and interview sessions. |
+| **API Gateway** | Centralizes routing, JWT validation, Redis revocation checks, CSRF protection, trusted identity propagation, WebSocket forwarding, and service readiness monitoring. |
+| **Authentication-Service** | Handles registration, OTP verification, password recovery, OAuth2, JWT issuance, refresh-token rotation, and role-based access control. |
+| **Resume-RAG-Service** | Handles resume parsing, AI analysis, ATS evaluation, vector-based retrieval, Career Agent tools, resume building, job discovery, and resume-to-job matching. |
+| **Interview-Service** | Manages interview sessions, AI question generation, answer evaluation, asynchronous processing, real-time STOMP communication, and coding assessments. |
+| **Redis** | Supports access-token revocation, OTP storage, and job-search caching. |
+| **PostgreSQL + pgvector** | Stores structured resume information and vector embeddings for semantic retrieval. |
+
+### Important Communication Flows
+
+**Frontend to Backend**
+
+All frontend backend communication goes through the API Gateway. The frontend does not directly call individual deployed microservice URLs.
+
+**Interview to Resume Service**
+
+Interview-Service communicates with Resume-RAG-Service through OpenFeign for internal resume-related operations.
+
+**Real-Time Interview Communication**
+
+REST APIs handle interview session operations, while STOMP over WebSocket supports real-time commands and events through the gateway.
+
+**AI and External Integrations**
+
+Each service integrates with the external systems required for its responsibilities, keeping AI inference, embeddings, job search, email delivery, and code execution separate from the gateway.
 
 ---
 
@@ -162,12 +282,18 @@ flowchart TB
 
 | Layer | Technologies |
 |---|---|
-| **Frontend** | React 19, TypeScript 6, Vite 8, Tailwind CSS v4, React Router v7, TanStack Query v5, Axios, `@stomp/stompjs`, `@monaco-editor/react`, React Hook Form, Zod, `jspdf`, `html2canvas` |
-| **Backend & Gateway** | Java 17, Spring Boot 4.0.3 / 4.1.x, Spring Cloud Gateway (WebFlux), Spring Cloud OpenFeign (`2025.1.3`), Spring WebSocket (STOMP), Spring Security, Spring Data JPA |
-| **AI & Document Processing** | Spring AI `2.0.0`, Groq Cloud (`openai/gpt-oss-120b`, `qwen/qwen3.8-27b`), Google Gemini Embeddings (`gemini-embedding-001`), Apache Tika `2.9.2` |
-| **Data, Cache & Storage** | PostgreSQL (`pgvector` extension for vector search; MySQL driver also present in Auth), Redis, Supabase Storage (`prod` profile) / local filesystem (`local` profile) |
-| **External Integrations** | SerpApi (`google_jobs`), OnlineCompiler.io, Brevo HTTP v3 Email API, Google & GitHub OAuth2 |
-| **Build & Packaging** | Maven Wrapper (`./mvnw`), npm, multi-stage `Dockerfile` per backend service, `vercel.json` for frontend SPA routing |
+| **Frontend** | React 19, TypeScript 6, Vite 8, Tailwind CSS v4, React Router v7, TanStack Query v5, Axios |
+| **UI & Interaction** | React Hook Form, Zod, Monaco Editor, STOMP.js, jsPDF, html2canvas |
+| **Backend** | Java 17, Spring Boot 4.x, Spring WebFlux, Spring MVC, Spring Security |
+| **Microservices & Communication** | Spring Cloud Gateway, Spring Cloud OpenFeign, Spring WebSocket, STOMP |
+| **AI Integration** | Spring AI 2.0.0, Groq Cloud, Google Gemini Embeddings |
+| **Document Processing** | Apache Tika |
+| **Databases** | PostgreSQL, MySQL driver support in Authentication-Service |
+| **Vector Search** | PostgreSQL pgvector |
+| **Caching & Revocation** | Redis |
+| **Storage** | Supabase Storage and local filesystem profiles |
+| **External Integrations** | SerpApi, Brevo, OnlineCompiler.io, Google OAuth2, GitHub OAuth2 |
+| **Build & Deployment** | Maven Wrapper, npm, Docker, Vercel |
 
 ---
 
@@ -175,58 +301,188 @@ flowchart TB
 
 ```text
 TalentPrep-microservices/
-├── api-gateway/              # Spring Cloud Gateway WebFlux (:8080)
-├── Authentication-Service/   # Identity, JWT, OAuth2, OTP, RBAC (:8081)
-├── Resume-RAG-Service/       # Resume AI, pgvector RAG, Career Agent, Jobs (:8082)
-├── interview-service/        # Multi-round AI & Coding Interviews (:8083)
-├── frontend/                 # React 19 + Vite SPA (:5173, synced with TalentPrep-Frontend)
-├── docs/                     # Internal architecture & walkthrough docs (gitignored)
+│
+├── api-gateway/
+│   ├── src/
+│   ├── Dockerfile
+│   └── README.md
+│
+├── Authentication-Service/
+│   ├── src/
+│   ├── Dockerfile
+│   └── README.md
+│
+├── Resume-RAG-Service/
+│   ├── src/
+│   ├── Dockerfile
+│   └── README.md
+│
+├── interview-service/
+│   ├── src/
+│   ├── Dockerfile
+│   └── README.md
+│
+├── frontend/
+│   ├── src/
+│   ├── public/
+│   └── README.md
+│
+├── assets/
+│   ├── architecture/
+│   │   └── talentprep-architecture.svg
+│   └── screenshots/
+│       ├── dashboard.png
+│       ├── resume-analysis.png
+│       ├── resume-builder.png
+│       ├── job-discovery.png
+│       ├── career-agent.png
+│       └── interview-studio.png
+│
 ├── .gitignore
 └── README.md
 ```
 
-Keeping the four Java microservices alongside the synced `frontend/` workspace allows end-to-end changes across REST contracts, STOMP WebSocket events, Gateway security headers, and UI flows to be developed and verified together while preserving independent Maven builds and Dockerfiles per service.
+The monorepo brings together four independently structured Java microservices and the React frontend.
+
+Each backend service maintains its own Maven build configuration and Dockerfile, while the frontend maintains its independent Node.js build setup. This makes it possible to develop and maintain individual services while keeping the overall platform in one repository.
 
 ---
 
-## Service Documentation
+## Microservice Documentation
 
-Detailed endpoint references, environment variables, database notes, and build/Docker instructions live in each project's README:
+Each service has its own README containing implementation details, API references, configuration, dependencies, and local development instructions.
 
-| Project | Responsibility | Documentation |
+| Service | Main Responsibility | Documentation |
 |---|---|---|
-| **API Gateway** | Routing, JWT/Redis revocation check, CSRF, CORS, and service wake-up | [api-gateway/README.md](api-gateway/README.md) |
-| **Authentication Service** | Registration, OTPs, OAuth2 (Google/GitHub), JWTs, refresh rotation, RBAC | [Authentication-Service/README.md](Authentication-Service/README.md) |
-| **Resume-RAG Service** | Resume parsing, LLM analysis, `pgvector` RAG, Career Agent, job search, builder | [Resume-RAG-Service/README.md](Resume-RAG-Service/README.md) |
-| **Interview Service** | Adaptive multi-round interviews, STOMP events, async workers, OnlineCompiler judging | [interview-service/README.md](interview-service/README.md) |
-| **Frontend (`TalentForgeAI`)** | React 19 SPA, auth/CSRF client, resume builder, jobs, agent, interview studio | [frontend/README.md](frontend/README.md) |
+| API Gateway | Routing, security, CSRF, WebSockets, and readiness monitoring | [API Gateway README](api-gateway/README.md) |
+| Authentication-Service | Authentication, OAuth2, OTP, JWT, and RBAC | [Authentication README](Authentication-Service/README.md) |
+| Resume-RAG-Service | Resume intelligence, RAG, Career Agent, job search, and builder | [Resume Service README](Resume-RAG-Service/README.md) |
+| Interview-Service | AI interviews, STOMP communication, async evaluation, and coding | [Interview Service README](interview-service/README.md) |
+| Frontend | React application, resume tools, jobs, Career Agent, and interview UI | [Frontend README](frontend/README.md) |
 
 ---
 
 ## Getting Started
 
-### High-Level Prerequisites
+### Prerequisites
 
-- **Runtimes & Build Tools:** Java 17+, Node.js (Vite 8 compatible), npm
-- **Datastores:** PostgreSQL (with `pgvector` enabled for `Resume-RAG-Service`), Redis
-- **External APIs (per service needs):** Groq API key, Google Gemini API key, Brevo API key, SerpApi key, OnlineCompiler.io API key, and optional Google/GitHub OAuth2 client credentials
+| Requirement | Purpose |
+|---|---|
+| Java 17+ | Backend services |
+| Node.js and npm | Frontend development |
+| PostgreSQL | Service persistence |
+| pgvector | Resume semantic retrieval |
+| Redis | Caching, OTP storage, and token revocation |
+| Groq API Key | LLM inference |
+| Google Gemini API Key | Embedding generation |
+| SerpApi API Key | Google Jobs search |
+| Brevo API Key | Email delivery |
+| OnlineCompiler.io API Key | Coding execution |
+| OAuth2 Credentials | Optional Google and GitHub authentication |
 
-### Startup Order
+### 1. Clone the Repository
 
-1. **Configure environment variables** for each service using its respective README (`jwt_secret_key` must match between `Authentication-Service` and `api-gateway`; `INTERVIEW_TO_RESUME_INTERNAL_TOKEN` must match between `Resume-RAG-Service` and `interview-service`). Never commit `.env` files or real secrets.
-2. **Start backend services:**
-   - `Authentication-Service` (`:8081`) — see [Authentication-Service/README.md](Authentication-Service/README.md)
-   - `Resume-RAG-Service` (`:8082`) — see [Resume-RAG-Service/README.md](Resume-RAG-Service/README.md)
-   - `interview-service` (`:8083`) — see [interview-service/README.md](interview-service/README.md)
-   - `api-gateway` (`:8080`) — see [api-gateway/README.md](api-gateway/README.md)
-3. **Start the frontend (`:5173`):**
-   - Set `VITE_API_BASE_URL=http://localhost:8080` and follow [frontend/README.md](frontend/README.md).
+```bash
+git clone https://github.com/Kata-rahul15/TalentPrep-Microservices.git
+
+cd TalentPrep-microservices
+```
+
+### 2. Configure Environment Variables
+
+Configure each service independently using its respective README.
+
+Important configuration requirements include:
+
+- The JWT signing secret must match between Authentication-Service and API Gateway.
+- The internal service authentication token must match between Interview-Service and Resume-RAG-Service.
+- Database and Redis connection settings must be configured for the relevant services.
+- External API credentials must be supplied through environment variables.
+
+Never commit `.env` files, API keys, or production credentials.
+
+### 3. Start the Backend Services
+
+The default local service ports are:
+
+| Service | Port |
+|---|---:|
+| Authentication-Service | `8081` |
+| Resume-RAG-Service | `8082` |
+| Interview-Service | `8083` |
+| API Gateway | `8080` |
+
+Start each service using its own Maven Wrapper:
+
+```bash
+./mvnw spring-boot:run
+```
+
+Run the API Gateway after configuring its downstream service URLs and Redis connection.
+
+### 4. Start the Frontend
+
+Navigate to the frontend directory:
+
+```bash
+cd frontend
+npm install
+```
+
+Configure the frontend API base URL to point to the gateway:
+
+```env
+VITE_API_BASE_URL=http://localhost:8080
+```
+
+Start the development server:
+
+```bash
+npm run dev
+```
+
+The frontend is available at:
+
+```text
+http://localhost:5173
+```
+
+For complete service-specific setup instructions, refer to the individual README files.
 
 ---
 
-## Roadmap
+## Deployment
 
-- **Schema Migrations:** Re-enable Flyway in `interview-service` (`pom.xml` currently comments out Flyway dependencies while `V1`–`V6` SQL scripts are present in `src/main/resources/db/migration/`).
-- **Local Container Code Execution:** Add an isolated container-based code runner option alongside the external OnlineCompiler.io integration.
-- **Server-Side Audio STT:** Complement client-side Web Speech API voice capture with a backend speech-to-text endpoint.
-- **Unified Orchestration & CI/CD:** Add root `docker-compose` orchestration and automated CI test/build workflows across all 5 projects.
+The backend microservices are independently packaged using Docker, allowing each service to be built and deployed separately.
+
+The frontend is configured for Vercel deployment, while backend services can be deployed to compatible container hosting platforms.
+
+Deployment configuration requires the appropriate environment variables, database connections, Redis access, and external API credentials.
+
+---
+
+## Future Improvements
+
+- **Container Orchestration:** Introduce root-level Docker Compose configuration for local multi-service startup.
+- **Automated CI/CD:** Add automated testing and build workflows across the frontend and backend services.
+- **Database Migrations:** Complete and standardize schema migration workflows across services.
+- **Local Code Execution:** Add an isolated container-based execution option alongside OnlineCompiler.io.
+- **Server-Side Speech Recognition:** Complement browser-based speech recognition with a backend transcription integration.
+- **Observability:** Expand centralized monitoring, tracing, and service-level metrics.
+
+---
+
+## Repositories
+
+- **Backend Monorepo:** [TalentPrep-Microservices](https://github.com/Kata-rahul15/TalentPrep-Microservices)
+- **Frontend Repository:** [TalentPrep-Frontend](https://github.com/Kata-rahul15/TalentPrep-Frontend)
+
+---
+
+## Author
+
+**Rahul**
+
+B.Tech – Computer Science and Engineering
+
+Built as a full-stack microservices project exploring Spring Boot, distributed service architecture, AI integration, retrieval-augmented generation, and real-time interview systems.
