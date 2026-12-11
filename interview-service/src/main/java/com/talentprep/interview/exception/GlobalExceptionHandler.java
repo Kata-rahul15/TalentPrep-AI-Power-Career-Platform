@@ -44,6 +44,12 @@ public class GlobalExceptionHandler {
         return buildErrorResponse(HttpStatus.TOO_MANY_REQUESTS, "QUOTA_EXCEEDED", ex.getMessage());
     }
 
+    @ExceptionHandler(QuotaServiceUnavailableException.class)
+    public ResponseEntity<Map<String, Object>> handleQuotaServiceUnavailable(QuotaServiceUnavailableException ex) {
+        log.error("Quota service unavailable: {}", ex.getMessage());
+        return buildErrorResponse(HttpStatus.SERVICE_UNAVAILABLE, "QUOTA_SERVICE_UNAVAILABLE", ex.getMessage());
+    }
+
     @ExceptionHandler(InterviewNotFoundException.class)
     public ResponseEntity<Map<String, Object>> handleNotFound(InterviewNotFoundException ex) {
         log.warn("Resource not found: {}", ex.getMessage());

@@ -1,3 +1,4 @@
+
 server:
   port: 8082
 
@@ -23,17 +24,19 @@ spring:
       connection-timeout: 30000
       validation-timeout: 5000
 
-  # =========================================================
-  # SPRING AI
-  # =========================================================
   ai:
-    # Qwen/Groq is the default ChatModel used by the career agent,
-    # job-related AI flows, and existing ChatClient consumers.
     model:
       chat: openai
       embedding:
         text: google-genai
-
+    vectorstore:
+      pgvector:
+        initialize-schema: true
+        schema-name: public
+        table-name: vector_store
+        dimensions: 768
+        distance-type: COSINE_DISTANCE
+        index-type: HNSW
     openai:
       api-key: ${GROQ_API_KEY}
       base-url: ${QWEN_BASE_URL:https://api.groq.com/openai/v1}
@@ -41,21 +44,19 @@ spring:
         options:
           model: ${QWEN_AGENT_MODEL:qwen/qwen3.8-27b}
           temperature: ${QWEN_TEMPERATURE:0.2}
-          # Keep this within the model/provider's enforced output budget.
-          # The resume analyzer does NOT use this model or this limit.
           max-tokens: ${QWEN_MAX_TOKENS:4096}
           extra-body:
             reasoning_effort: none
 
-    # Gemini is used ONLY for embeddings / PGVector indexing and retrieval.
     google:
       genai:
         embedding:
           api-key: ${GEMINI_API_KEY}
           text:
-            model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-001}
-            dimensions: ${GEMINI_EMBEDDING_DIMENSIONS:768}
-            task-type: RETRIEVAL_DOCUMENT
+            options:
+              model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-001}
+              dimensions: ${GEMINI_EMBEDDING_DIMENSIONS:768}
+              task-type: RETRIEVAL_DOCUMENT
 
   jpa:
     hibernate:
@@ -64,13 +65,6 @@ spring:
       hibernate:
         format_sql: true
 
-# =============================================================
-# Dedicated GPT-OSS model for resume upload / semantic analysis
-# =============================================================
-# This is intentionally separate from spring.ai.openai above.
-# spring.ai.openai -> Qwen/Groq -> Agent
-# talentprep.ai.resume -> GPT-OSS/Groq -> ResumeAnalysisResponse
-# =============================================================
 talentprep:
   ai:
     resume:
@@ -79,6 +73,54 @@ talentprep:
       model: ${RESUME_AI_MODEL:openai/gpt-oss-120b}
       temperature: ${RESUME_AI_TEMPERATURE:0.1}
       max-tokens: ${RESUME_AI_MAX_TOKENS:4096}
+    pricing:
+      default-currency: ${AI_PRICING_CURRENCY:USD}
+      pricing-version: ${AI_PRICING_VERSION:v1-2026-12}
+      models:
+        - provider: GROQ
+          model: ${QWEN_AGENT_MODEL:qwen/qwen3.8-27b}
+          input-rate-per-million: ${AI_PRICE_QWEN_INPUT:0.20000000}
+          output-rate-per-million: ${AI_PRICE_QWEN_OUTPUT:0.60000000}
+          cached-input-rate-per-million: ${AI_PRICE_QWEN_CACHED:0.00000000}
+          other-token-rate-per-million: 0.00000000
+          currency: ${AI_PRICING_CURRENCY:USD}
+          pricing-version: ${AI_PRICING_VERSION:v1-2026-12}
+          effective-date: ${AI_PRICING_EFFECTIVE_DATE:2026-01-01T00:00:00Z}
+          active: true
+        - provider: GROQ
+          model: ${RESUME_AI_MODEL:openai/gpt-oss-120b}
+          input-rate-per-million: ${AI_PRICE_GPT_OSS_INPUT:0.15000000}
+          output-rate-per-million: ${AI_PRICE_GPT_OSS_OUTPUT:0.60000000}
+          cached-input-rate-per-million: ${AI_PRICE_GPT_OSS_CACHED:0.00000000}
+          other-token-rate-per-million: 0.00000000
+          currency: ${AI_PRICING_CURRENCY:USD}
+          pricing-version: ${AI_PRICING_VERSION:v1-2026-12}
+          effective-date: ${AI_PRICING_EFFECTIVE_DATE:2026-01-01T00:00:00Z}
+          active: true
+        - provider: GOOGLE
+          model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-001}
+          input-rate-per-million: ${AI_PRICE_GEMINI_EMBED_INPUT:0.02500000}
+          output-rate-per-million: 0.00000000
+          cached-input-rate-per-million: 0.00000000
+          other-token-rate-per-million: 0.00000000
+          currency: ${AI_PRICING_CURRENCY:USD}
+          pricing-version: ${AI_PRICING_VERSION:v1-2026-12}
+          effective-date: ${AI_PRICING_EFFECTIVE_DATE:2026-01-01T00:00:00Z}
+          active: true
+
+  billing:
+    payment-service-url: ${PAYMENT_SERVICE_URL:http://localhost:8084}
+    internal-token: ${PAYMENT_INTERNAL_SERVICE_TOKEN:}
+    quota-enforced: ${BILLING_QUOTA_ENFORCED:true}
+    usage-reporting-enabled: ${USAGE_REPORTING_ENABLED:true}
+    connect-timeout-ms: ${BILLING_CONNECT_TIMEOUT_MS:3000}
+    read-timeout-ms: ${BILLING_READ_TIMEOUT_MS:5000}
+    usage-flush-interval-ms: ${AI_USAGE_OUTBOX_INTERVAL_MS:20000}
+    usage-batch-size: ${AI_USAGE_OUTBOX_BATCH_SIZE:50}
+    usage-max-retries: ${AI_USAGE_OUTBOX_MAX_RETRIES:10}
+    usage-retry-base-delay-seconds: ${AI_USAGE_RETRY_BASE_DELAY_SECONDS:10}
+    usage-retry-max-delay-seconds: ${AI_USAGE_RETRY_MAX_DELAY_SECONDS:300}
+    cost-calculation-async-enabled: ${AI_COST_CALCULATION_ASYNC_ENABLED:true}
 
 resume:
   rag:
@@ -96,6 +138,7 @@ job-search:
     ttl-minutes: ${JOB_SEARCH_CACHE_TTL_MINUTES:30}
     key-prefix: ${JOB_SEARCH_CACHE_KEY_PREFIX:jobs:search:v1:}
     job-details-key-prefix: ${JOB_SEARCH_JOB_DETAILS_CACHE_KEY_PREFIX:jobs:details:v1:}
+
   serpapi:
     base-url: ${SERPAPI_BASE_URL:https://serpapi.com/search.json}
     api-key: ${SERPAPI_API_KEY:}
@@ -105,7 +148,6 @@ job-search:
     country: ${SERPAPI_COUNTRY:in}
     timeout-seconds: ${SERPAPI_TIMEOUT_SECONDS:20}
 
-# Internal service-to-service authentication. Use the same high-entropy value in Interview Service.
 security:
   internal-services:
     interview-token: ${INTERVIEW_TO_RESUME_INTERNAL_TOKEN:}

@@ -1,0 +1,218 @@
+
+server:
+  port: ${PORT:8084}
+
+spring:
+  application:
+    name: payment-service
+
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+
+  main:
+    application-startup: buffering
+
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/talentprep_payments}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      connection-timeout: 10000
+      max-lifetime: 300000
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: payment
+
+  flyway:
+    enabled: false
+    schemas: payment
+    default-schema: payment
+    create-schemas: true
+    baseline-on-migrate: false
+    locations: classpath:db/migration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,startup
+
+  endpoint:
+    health:
+      show-details: when_authorized
+
+    startup:
+      enabled: true
+
+talentprep:
+  payment:
+    default-provider: ${PAYMENT_DEFAULT_PROVIDER:RAZORPAY}
+    allow-dummy-provider: ${ALLOW_DUMMY_PROVIDER:false}
+    order-stale-minutes: ${PAYMENT_ORDER_STALE_MINUTES:30}
+    reconciliation-lookback-minutes: ${PAYMENT_RECONCILIATION_LOOKBACK_MINUTES:5}
+    usd-to-inr-rate: ${USD_TO_INR_RATE:85.00}
+
+  razorpay:
+    enabled: ${RAZORPAY_ENABLED:true}
+    mode: ${RAZORPAY_MODE:TEST}
+    base-url: ${RAZORPAY_BASE_URL:https://api.razorpay.com/v1}
+    key-id: ${RAZORPAY_KEY_ID:}
+    key-secret: ${RAZORPAY_KEY_SECRET:}
+    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
+    connect-timeout-ms: ${RAZORPAY_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${RAZORPAY_READ_TIMEOUT_MS:10000}
+    retry:
+      max-attempts: ${RAZORPAY_RETRY_MAX_ATTEMPTS:3}
+      base-delay-ms: ${RAZORPAY_RETRY_BASE_DELAY_MS:200}
+      max-delay-ms: ${RAZORPAY_RETRY_MAX_DELAY_MS:2000}
+      jitter-ratio: ${RAZORPAY_RETRY_JITTER_RATIO:0.5}
+
+  internal-auth:
+    shared-token: ${PAYMENT_INTERNAL_SERVICE_TOKEN:}
+    allowed-services: ${PAYMENT_ALLOWED_CALLERS:auth-service,resume-rag-service,interview-service}
+
+  auth-service:
+    base-url: ${AUTH_SERVICE_URL:http://localhost:8081}
+    internal-token: ${AUTH_INTERNAL_SERVICE_TOKEN:}
+    connect-timeout-ms: 5000
+    read-timeout-ms: 8000
+
+  resume-service:
+    base-url: ${RESUME_SERVICE_URL:http://localhost:8082}
+
+  interview-service:
+    base-url: ${INTERVIEW_SERVICE_URL:http://localhost:8083}
+
+  jobs:
+    instance-id: ${HOSTNAME:payment-instance}
+    lock-lease-seconds: ${JOB_LOCK_LEASE_SECONDS:120}
+    outbox-interval-ms: ${OUTBOX_DELIVERY_INTERVAL_MS:10000}
+    outbox-batch-size: ${OUTBOX_BATCH_SIZE:25}
+    outbox-max-attempts: ${OUTBOX_MAX_ATTEMPTS:10}
+    usage-cost-batch-size: ${USAGE_COST_BATCH_SIZE:100}
+    usage-batch-size: ${USAGE_BATCH_SIZE:50}
+    usage-batch-schedule-interval-ms: ${USAGE_BATCH_SCHEDULE_INTERVAL_MS:15000}
+    usage-batch-process-interval-ms: ${USAGE_BATCH_PROCESS_INTERVAL_MS:10000}
+    usage-reconciliation-interval-ms: ${USAGE_RECONCILIATION_INTERVAL_MS:60000}
+    usage-batch-max-attempts: ${USAGE_BATCH_MAX_ATTEMPTS:5}
+    usage-batch-retry-base-seconds: ${USAGE_BATCH_RETRY_BASE_SECONDS:15}
+    usage-batch-retry-max-seconds: ${USAGE_BATCH_RETRY_MAX_SECONDS:300}
+    usage-batch-concurrency: ${USAGE_BATCH_CONCURRENCY:4}
+    reconciliation-batch-size: ${RECONCILIATION_BATCH_SIZE:25}
+    webhook-max-attempts: ${WEBHOOK_MAX_ATTEMPTS:5}
+    webhook-retry-base-seconds: ${WEBHOOK_RETRY_BASE_SECONDS:30}
+    webhook-retry-max-seconds: ${WEBHOOK_RETRY_MAX_SECONDS:600}
+    webhook-processing-lease-seconds: ${WEBHOOK_PROCESSING_LEASE_SECONDS:120}
+    enabled: ${JOBS_ENABLED:true}
+
+#server:
+#  port: ${PORT:8084}
+#
+#spring:
+#  application:
+#    name: payment-service
+#  profiles:
+#    active: ${SPRING_PROFILES_ACTIVE:local}
+#
+#  datasource:
+#    url: ${DB_URL:jdbc:postgresql://localhost:5432/talentprep_payments}
+#    username: ${DB_USERNAME:postgres}
+#    password: ${DB_PASSWORD:postgres}
+#    driver-class-name: org.postgresql.Driver
+#    hikari:
+#      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+#      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+#      connection-timeout: 10000
+#      max-lifetime: 300000
+#
+#  jpa:
+#    hibernate:
+#      ddl-auto: update
+#    open-in-view: false
+#    properties:
+#      hibernate:
+#        default_schema: payment
+#  flyway:
+#    enabled: false
+#    schemas: payment
+#    default-schema: payment
+#    create-schemas: true
+#    baseline-on-migrate: false
+#    locations: classpath:db/migration
+#management:
+#  endpoints:
+#    web:
+#      exposure:
+#        include: health,info,metrics
+#  endpoint:
+#    health:
+#      show-details: when_authorized
+#
+#talentprep:
+#  payment:
+#    default-provider: ${PAYMENT_DEFAULT_PROVIDER:RAZORPAY}
+#    allow-dummy-provider: ${ALLOW_DUMMY_PROVIDER:false}
+#    order-stale-minutes: ${PAYMENT_ORDER_STALE_MINUTES:30}
+#    reconciliation-lookback-minutes: ${PAYMENT_RECONCILIATION_LOOKBACK_MINUTES:5}
+#    usd-to-inr-rate: ${USD_TO_INR_RATE:85.00}
+#
+#  razorpay:
+#    enabled: ${RAZORPAY_ENABLED:true}
+#    mode: ${RAZORPAY_MODE:TEST}
+#    base-url: ${RAZORPAY_BASE_URL:https://api.razorpay.com/v1}
+#    key-id: ${RAZORPAY_KEY_ID:}
+#    key-secret: ${RAZORPAY_KEY_SECRET:}
+#    webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
+#    connect-timeout-ms: ${RAZORPAY_CONNECT_TIMEOUT_MS:5000}
+#    read-timeout-ms: ${RAZORPAY_READ_TIMEOUT_MS:10000}
+#    retry:
+#      max-attempts: ${RAZORPAY_RETRY_MAX_ATTEMPTS:3}
+#      base-delay-ms: ${RAZORPAY_RETRY_BASE_DELAY_MS:200}
+#      max-delay-ms: ${RAZORPAY_RETRY_MAX_DELAY_MS:2000}
+#      jitter-ratio: ${RAZORPAY_RETRY_JITTER_RATIO:0.5}
+#
+#  internal-auth:
+#    shared-token: ${PAYMENT_INTERNAL_SERVICE_TOKEN:}
+#    allowed-services: ${PAYMENT_ALLOWED_CALLERS:auth-service,resume-rag-service,interview-service}
+#
+#  auth-service:
+#    base-url: ${AUTH_SERVICE_URL:http://localhost:8081}
+#    internal-token: ${AUTH_INTERNAL_SERVICE_TOKEN:}
+#    connect-timeout-ms: 5000
+#    read-timeout-ms: 8000
+#
+#  resume-service:
+#    base-url: ${RESUME_SERVICE_URL:http://localhost:8082}
+#
+#  interview-service:
+#    base-url: ${INTERVIEW_SERVICE_URL:http://localhost:8083}
+#
+#  jobs:
+#    instance-id: ${HOSTNAME:payment-instance}
+#    lock-lease-seconds: ${JOB_LOCK_LEASE_SECONDS:120}
+#    outbox-interval-ms: ${OUTBOX_DELIVERY_INTERVAL_MS:10000}
+#    outbox-batch-size: ${OUTBOX_BATCH_SIZE:25}
+#    outbox-max-attempts: ${OUTBOX_MAX_ATTEMPTS:10}
+#    usage-cost-batch-size: ${USAGE_COST_BATCH_SIZE:100}
+#    usage-batch-size: ${USAGE_BATCH_SIZE:50}
+#    usage-batch-schedule-interval-ms: ${USAGE_BATCH_SCHEDULE_INTERVAL_MS:15000}
+#    usage-batch-process-interval-ms: ${USAGE_BATCH_PROCESS_INTERVAL_MS:10000}
+#    usage-reconciliation-interval-ms: ${USAGE_RECONCILIATION_INTERVAL_MS:60000}
+#    usage-batch-max-attempts: ${USAGE_BATCH_MAX_ATTEMPTS:5}
+#    usage-batch-retry-base-seconds: ${USAGE_BATCH_RETRY_BASE_SECONDS:15}
+#    usage-batch-retry-max-seconds: ${USAGE_BATCH_RETRY_MAX_SECONDS:300}
+#    usage-batch-concurrency: ${USAGE_BATCH_CONCURRENCY:4}
+#    reconciliation-batch-size: ${RECONCILIATION_BATCH_SIZE:25}
+#    webhook-max-attempts: ${WEBHOOK_MAX_ATTEMPTS:5}
+#    webhook-retry-base-seconds: ${WEBHOOK_RETRY_BASE_SECONDS:30}
+#    webhook-retry-max-seconds: ${WEBHOOK_RETRY_MAX_SECONDS:600}
+#    webhook-processing-lease-seconds: ${WEBHOOK_PROCESSING_LEASE_SECONDS:120}
+#    enabled: ${JOBS_ENABLED:true}

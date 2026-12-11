@@ -1,5 +1,6 @@
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeft,
   Layers,
@@ -14,9 +15,11 @@ import {
   X,
 } from 'lucide-react'
 import { useInterviewSetup, useCreateInterviewSession } from '../hooks/useInterview'
+import { billingApi } from '@/features/billing/services/billingApi'
 import { useResumes } from '@/features/resume/hooks/useResume'
 import { useResumeContext } from '@/features/resume/context/ResumeContext'
 import CandidateSummaryCard from '../components/CandidateSummaryCard'
+import QuotaCard from '../components/QuotaCard'
 import InterviewTypeSelector from '../components/InterviewTypeSelector'
 import JobRoleAutocomplete from '../components/JobRoleAutocomplete'
 import type {
@@ -80,6 +83,15 @@ export default function InterviewSetupPage() {
     isLoading: isSetupLoading,
     isError: isSetupError,
   } = useInterviewSetup(selectedResumeId || undefined)
+
+  const { data: billingOverview } = useQuery({
+    queryKey: ['billing', 'overview'],
+    queryFn: billingApi.getOverview,
+  })
+  const interviewQuota = billingOverview?.quotas?.find((q) => q.featureKey === 'INTERVIEW_SESSION')
+  const effectiveRemainingSessions = interviewQuota?.remaining ?? setupData?.availableSessionsRemaining
+  const effectivePlanType = billingOverview?.planCode || setupData?.planType || 'FREE'
+  const isQuotaExhausted = effectiveRemainingSessions !== undefined && effectiveRemainingSessions <= 0 && !setupData?.unlimitedAccess
 
   useEffect(() => {
     console.info('[InterviewSetup] Frontend initialization attempt: resumeId =', selectedResumeId || setupData?.resumeId)
@@ -208,13 +220,33 @@ export default function InterviewSetupPage() {
       </div>
 
       {errorMsg && (
-        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 flex items-start gap-3 text-red-600 text-xs sm:text-sm">
-          <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
-          <div className="space-y-0.5">
-            <p className="font-semibold">Unable to create session</p>
-            <p>{errorMsg}</p>
+        <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 flex items-start justify-between gap-3 text-red-600 text-xs sm:text-sm">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+            <div className="space-y-0.5">
+              <p className="font-semibold">Unable to create session</p>
+              <p>{errorMsg}</p>
+            </div>
           </div>
+          {(errorMsg.toLowerCase().includes('quota') || errorMsg.toLowerCase().includes('upgrade') || errorMsg.toLowerCase().includes('limit')) && (
+            <button
+              type="button"
+              onClick={() => navigate('/billing/plans')}
+              className="text-xs font-semibold underline whitespace-nowrap cursor-pointer"
+            >
+              Upgrade Plan
+            </button>
+          )}
         </div>
+      )}
+
+      {(interviewQuota !== undefined || (setupData && !setupData.unlimitedAccess && setupData.availableSessionsRemaining >= 0)) && (
+        <QuotaCard
+          planType={effectivePlanType}
+          remainingSessions={Math.max(0, effectiveRemainingSessions ?? 0)}
+          limitSessions={interviewQuota?.limit}
+          hasAvailableQuota={!isQuotaExhausted}
+        />
       )}
 
       {isSetupError && (
@@ -448,7 +480,7 @@ export default function InterviewSetupPage() {
           <button
             type="button"
             onClick={handleCreateSession}
-            disabled={createSessionMutation.isPending || isSubmitting}
+            disabled={createSessionMutation.isPending || isSubmitting || isQuotaExhausted}
             className="inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-[#CDF22B] hover:bg-[#bce022] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-[#080908] font-bold text-xs sm:text-sm rounded-xl transition-all cursor-pointer shadow-2xs"
           >
             {createSessionMutation.isPending || isSubmitting ? (

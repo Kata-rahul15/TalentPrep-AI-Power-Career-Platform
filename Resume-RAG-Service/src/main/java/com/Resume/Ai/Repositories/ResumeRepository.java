@@ -1,6 +1,7 @@
 package com.Resume.Ai.Repositories;
 
 import com.Resume.Ai.Entity.Resume;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -22,6 +23,10 @@ public interface ResumeRepository extends JpaRepository<Resume, UUID> {
 
     Optional<Resume> findByUserIdAndActiveTrue(UUID userId);
 
+    Optional<Resume> findFirstByUserIdAndIdempotencyKeyOrderByCreatedAtDesc(UUID userId, String idempotencyKey);
+
+    List<Resume> findByQuotaStatusIn(List<String> statuses, Pageable pageable);
+
     boolean existsByUserId(UUID userId);
 
     @Modifying
@@ -34,4 +39,12 @@ public interface ResumeRepository extends JpaRepository<Resume, UUID> {
     int deactivateActiveResumes(
             @Param("userId") UUID userId
     );
+
+    long countByUserId(UUID userId);
+
+    long countByStatus(com.Resume.Ai.enums.ResumeStatus status);
+
+    long countByCreatedAtGreaterThanEqual(java.time.LocalDateTime since);
+
+    List<Resume> findAllByCreatedAtGreaterThanEqualOrderByCreatedAtAsc(java.time.LocalDateTime since);
 }

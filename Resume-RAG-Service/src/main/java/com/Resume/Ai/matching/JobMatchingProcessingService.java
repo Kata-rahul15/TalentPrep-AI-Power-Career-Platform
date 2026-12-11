@@ -4,6 +4,7 @@ import com.Resume.Ai.Entity.JobDescription;
 import com.Resume.Ai.Entity.Resume;
 import com.Resume.Ai.Entity.ResumeJobMatch;
 import com.Resume.Ai.Repositories.ResumeJobMatchRepository;
+import com.Resume.Ai.billing.AiUsageContext;
 import com.Resume.Ai.config.JobMatchingProperties;
 import com.Resume.Ai.dto.JobRequirementsDto;
 import com.Resume.Ai.dto.MatchingSkill;
@@ -41,6 +42,8 @@ public class JobMatchingProcessingService {
     private final ResumeJobMatchRepository resumeJobMatchRepository;
     private final JobMatchingProperties matchingProperties;
     private final ChatClient chatClient;
+    private String chatModelName = "qwen/qwen3.8-27b";
+    private String embeddingModelName = "gemini-embedding-001";
 
     public JobMatchingProcessingService(
             VectorStore vectorStore,
@@ -52,6 +55,16 @@ public class JobMatchingProcessingService {
         this.resumeJobMatchRepository = resumeJobMatchRepository;
         this.matchingProperties = matchingProperties;
         this.chatClient = chatClient;
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${spring.ai.openai.chat.options.model:qwen/qwen3.8-27b}")
+    public void setChatModelName(String chatModelName) {
+        this.chatModelName = chatModelName;
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${spring.ai.google.genai.embedding.text.options.model:gemini-embedding-001}")
+    public void setEmbeddingModelName(String embeddingModelName) {
+        this.embeddingModelName = embeddingModelName;
     }
 
     // ============================================================
@@ -106,8 +119,15 @@ public class JobMatchingProcessingService {
                 );
             }
 
-            JobRequirementsDto requirements =
-                    extractRequirements(jobText);
+            JobRequirementsDto requirements = AiUsageContext.supplyWith(
+                    resume.getUserId(),
+                    "JOB_MATCHING",
+                    "EXTRACT_REQUIREMENTS",
+                    resume.getId(),
+                    "GROQ",
+                    chatModelName,
+                    () -> extractRequirements(jobText)
+            );
 
             log.info(
                     "Job requirements extracted — matchId={}, required={}, preferred={}, responsibilities={}",
@@ -127,11 +147,18 @@ public class JobMatchingProcessingService {
                     null
             );
 
-            List<ResumeEvidence> evidence =
-                    retrieveResumeEvidence(
+            List<ResumeEvidence> evidence = AiUsageContext.supplyWith(
+                    resume.getUserId(),
+                    "JOB_MATCHING",
+                    "EMBED_REQUIREMENT_QUERY",
+                    resume.getId(),
+                    "GOOGLE",
+                    embeddingModelName,
+                    () -> retrieveResumeEvidence(
                             resume.getId(),
                             requirements
-                    );
+                    )
+            );
 
             log.info(
                     "Resume evidence retrieved — matchId={}, evidenceCount={}",
@@ -149,12 +176,19 @@ public class JobMatchingProcessingService {
                     null
             );
 
-            JobMatchAiEvaluation evaluation =
-                    evaluateWithAi(
+            JobMatchAiEvaluation evaluation = AiUsageContext.supplyWith(
+                    resume.getUserId(),
+                    "JOB_MATCHING",
+                    "EVALUATE_MATCH",
+                    resume.getId(),
+                    "GROQ",
+                    chatModelName,
+                    () -> evaluateWithAi(
                             jobDescription,
                             requirements,
                             evidence
-                    );
+                    )
+            );
 
             // ---------------------------------------------------------
             // 4. Deterministic score

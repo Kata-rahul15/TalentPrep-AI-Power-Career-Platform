@@ -10,7 +10,7 @@ import Home from '@/features/home/pages/Home'
 import Profile from '@/features/profile/pages/Profile'
 import AIAgent from '@/features/career-agent/pages/AIAgent'
 import Jobs from '@/features/jobs/pages/Jobs'
-import { AuthProvider, useAuth } from '@/core/auth/authService'
+import { AuthProvider, useAuth, isAdminUser, getDefaultRouteForUser } from '@/core/auth/authService'
 import AuthenticatedLayout from '@/shared/components/layout/AuthenticatedLayout'
 import { ResumeProvider } from '@/features/resume/context/ResumeContext'
 import ErrorBoundary from '@/shared/components/common/ErrorBoundary'
@@ -33,6 +33,24 @@ import CodingInterviewPreviewPage from '@/features/interview/pages/CodingIntervi
 import InterviewReportPage from '@/features/interview/pages/InterviewReportPage'
 import InterviewTranscriptPage from '@/features/interview/pages/InterviewTranscriptPage'
 import InterviewReviewPage from '@/features/interview/pages/InterviewReviewPage'
+
+// Billing & Admin module
+import BillingDashboardPage from '@/features/billing/pages/BillingDashboardPage'
+import PlansPricingPage from '@/features/billing/pages/PlansPricingPage'
+import PaymentResultPage from '@/features/billing/pages/PaymentResultPage'
+import PaymentHistoryPage from '@/features/billing/pages/PaymentHistoryPage'
+import UsageDashboardPage from '@/features/billing/pages/UsageDashboardPage'
+import AdminBillingPage from '@/features/billing/pages/AdminBillingPage'
+import AdminOverviewPage from '@/features/admin/pages/AdminOverviewPage'
+import AdminUsersPage from '@/features/admin/pages/AdminUsersPage'
+import AdminUserDetailPage from '@/features/admin/pages/AdminUserDetailPage'
+import AdminSubscriptionsPage from '@/features/admin/pages/AdminSubscriptionsPage'
+import AdminAiUsagePage from '@/features/admin/pages/AdminAiUsagePage'
+import AdminAnalyticsPage from '@/features/admin/pages/AdminAnalyticsPage'
+import AdminServicesHealthPage from '@/features/admin/pages/AdminServicesHealthPage'
+import AdminAuditLogsPage from '@/features/admin/pages/AdminAuditLogsPage'
+import AdminSettingsPage from '@/features/admin/pages/AdminSettingsPage'
+import AdminAccessDeniedPage from '@/features/admin/pages/AdminAccessDeniedPage'
 
 import OAuthCallback from '@/features/auth/pages/OAuthCallback'
 import PrivacyPolicy from '@/features/landing/pages/PrivacyPolicy'
@@ -93,6 +111,49 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   )
 }
 
+function AdminRoute({ children }: { children: React.ReactNode }) {
+  const { user, loading, authStatus, authError, retrySessionCheck } = useAuth()
+
+  if (loading || authStatus === 'loading') {
+    return (
+      <div className="min-h-screen bg-[#FAF8F3] dark:bg-[#080908] flex flex-col items-center justify-center gap-3">
+        <div className="w-8 h-8 border-3 border-[#080908] dark:border-[#FAF8F3] border-t-transparent rounded-full animate-spin" />
+        <p className="text-xs font-semibold text-[#2C2E2B] dark:text-[#E2DFD7]">
+          Verifying administrator session...
+        </p>
+      </div>
+    )
+  }
+
+  if (authStatus === 'service_unavailable' && !user) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F3] dark:bg-[#080908] flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-[#FFFFFF] dark:bg-[#121311] border border-[#E5E0D5] dark:border-[#232621] rounded-2xl p-6 text-center space-y-4">
+          <h2 className="font-heading font-bold text-lg">Service Temporarily Unavailable</h2>
+          <p className="text-xs text-[#383B36] dark:text-[#BDB9AF]">{authError}</p>
+          <button
+            type="button"
+            onClick={() => retrySessionCheck()}
+            className="px-5 py-2.5 rounded-lg bg-[#CDF22B] text-[#080908] text-xs font-bold cursor-pointer"
+          >
+            Retry Connection
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  if (!user || authStatus === 'unauthenticated') {
+    return <Navigate to="/login" replace />
+  }
+
+  if (!isAdminUser(user)) {
+    return <AdminAccessDeniedPage />
+  }
+
+  return <ErrorBoundary>{children}</ErrorBoundary>
+}
+
 // Guard for guest-only screens (Login, Signup, etc.)
 function PublicRoute({ children }: { children: React.ReactNode }) {
   const { user, loading, authStatus } = useAuth()
@@ -106,7 +167,7 @@ function PublicRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (user) {
-    return <Navigate to="/home" replace />
+    return <Navigate to={getDefaultRouteForUser(user)} replace />
   }
 
   return <>{children}</>
@@ -201,6 +262,23 @@ export default function AppRoutes() {
           <Route path="/jobs" element={<ProtectedRoute><Jobs /></ProtectedRoute>} />
           <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
           <Route path="/settings" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+
+          {/* Billing & Admin Routes */}
+          <Route path="/billing" element={<ProtectedRoute><BillingDashboardPage /></ProtectedRoute>} />
+          <Route path="/billing/plans" element={<ProtectedRoute><PlansPricingPage /></ProtectedRoute>} />
+          <Route path="/billing/result" element={<ProtectedRoute><PaymentResultPage /></ProtectedRoute>} />
+          <Route path="/billing/history" element={<ProtectedRoute><PaymentHistoryPage /></ProtectedRoute>} />
+          <Route path="/billing/usage" element={<ProtectedRoute><UsageDashboardPage /></ProtectedRoute>} />
+          <Route path="/admin" element={<AdminRoute><AdminOverviewPage /></AdminRoute>} />
+          <Route path="/admin/users" element={<AdminRoute><AdminUsersPage /></AdminRoute>} />
+          <Route path="/admin/users/:userId" element={<AdminRoute><AdminUserDetailPage /></AdminRoute>} />
+          <Route path="/admin/billing" element={<AdminRoute><AdminBillingPage /></AdminRoute>} />
+          <Route path="/admin/subscriptions" element={<AdminRoute><AdminSubscriptionsPage /></AdminRoute>} />
+          <Route path="/admin/ai-usage" element={<AdminRoute><AdminAiUsagePage /></AdminRoute>} />
+          <Route path="/admin/analytics" element={<AdminRoute><AdminAnalyticsPage /></AdminRoute>} />
+          <Route path="/admin/services" element={<AdminRoute><AdminServicesHealthPage /></AdminRoute>} />
+          <Route path="/admin/audit-logs" element={<AdminRoute><AdminAuditLogsPage /></AdminRoute>} />
+          <Route path="/admin/settings" element={<AdminRoute><AdminSettingsPage /></AdminRoute>} />
 
           {/* Interview Module Routes */}
           <Route path="/interview-preview" element={<CodingInterviewPreviewPage />} />

@@ -20,6 +20,7 @@ import com.Resume.Ai.exception.ResumeNotFoundException;
 import com.Resume.Ai.exception.ResumeStorageException;
 import com.Resume.Ai.exception.ResumeUnauthorizedAccessException;
 
+import com.Resume.Ai.billing.PaymentBillingClient;
 import com.Resume.Ai.storage.FileStorageService;
 import com.Resume.Ai.storage.StoredFile;
 import com.Resume.Ai.validation.ResumeFileValidator;
@@ -56,6 +57,12 @@ public class ResumeService {
     private final ResumeProcessingService resumeProcessingService;
 
     private final TransactionTemplate transactionTemplate;
+    private PaymentBillingClient paymentBillingClient;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPaymentBillingClient(PaymentBillingClient paymentBillingClient) {
+        this.paymentBillingClient = paymentBillingClient;
+    }
 
     public ResumeService(
             ResumeRepository resumeRepository,
@@ -120,176 +127,116 @@ public class ResumeService {
                         : "null"
         );
 
+        String idempotencyKey = request.getIdempotencyKey() != null && !request.getIdempotencyKey().isBlank()
+                ? request.getIdempotencyKey().trim()
+                : null;
+        if (idempotencyKey != null) {
+            Resume existing = resumeRepository
+                    .findFirstByUserIdAndIdempotencyKeyOrderByCreatedAtDesc(request.getUserId(), idempotencyKey)
+                    .orElse(null);
+            if (existing != null && existing.getStatus() != ResumeStatus.FAILED) {
+                log.info("Idempotent resume upload hit — user={}, resumeId={}, status={}",
+                        request.getUserId(), existing.getId(), existing.getStatus());
+                return toResponse(existing);
+            }
+        }
+
         // =========================================================
-        // STEP 1 — Validate file
+        // STEP 1 — Validate file & Reserve Quota Atomically
         // =========================================================
 
         fileValidator.validate(
                 request.getFile()
         );
 
-        // =========================================================
-        // STEP 2 — Create initial DB record
-        // =========================================================
-
-        UUID resumeId =
-                transactionTemplate.execute(status -> {
-                    Resume initial =
-                            Resume.builder()
-
-                                    .userId(
-                                            request.getUserId()
-                                    )
-
-                                    .resumeName(
-                                            request.getResumeName()
-                                    )
-
-                                    .originalFilename(
-                                            request.getFile()
-                                                    .getOriginalFilename()
-                                    )
-
-                                    .storedFilename("")
-
-                                    .storagePath("")
-
-                                    .fileSize(
-                                            request.getFile()
-                                                    .getSize()
-                                    )
-
-                                    .mimeType(
-                                            request.getFile()
-                                                    .getContentType()
-                                    )
-
-                                    .status(
-                                            ResumeStatus.UPLOADING
-                                    )
-
-                                    .version(1)
-
-                                    // New uploads are NOT active yet.
-                                    .active(false)
-
-                                    .build();
-                    return resumeRepository
-                            .save(initial)
-                            .getId();
-                });
+        String quotaIdempKey = idempotencyKey != null
+                ? "resume-upload-" + idempotencyKey
+                : "resume-upload-" + UUID.randomUUID();
+        UUID reservationId = paymentBillingClient != null
+                ? paymentBillingClient.reserveResumeQuota(request.getUserId(), quotaIdempKey)
+                : null;
 
         // =========================================================
-        // STEP 3 — Store physical file
+        // STEP 2–5 — Persist, Store, and Schedule Async Processing
         // =========================================================
 
-        StoredFile storedFile;
-
+        UUID resumeId = null;
         try {
+            resumeId = transactionTemplate.execute(status -> {
+                Resume initial = Resume.builder()
+                        .userId(request.getUserId())
+                        .resumeName(request.getResumeName())
+                        .originalFilename(request.getFile().getOriginalFilename())
+                        .storedFilename("")
+                        .storagePath("")
+                        .fileSize(request.getFile().getSize())
+                        .mimeType(request.getFile().getContentType())
+                        .status(ResumeStatus.UPLOADING)
+                        .version(1)
+                        .active(false)
+                        .quotaReservationId(reservationId)
+                        .quotaStatus(reservationId != null ? "RESERVED" : null)
+                        .idempotencyKey(idempotencyKey)
+                        .build();
+                return resumeRepository.save(initial).getId();
+            });
 
-            storedFile =
-                    fileStorageService.store(
-                            resumeId,
-                            request.getFile()
-                    );
+            StoredFile storedFile = fileStorageService.store(resumeId, request.getFile());
+            log.info("File stored successfully — resumeId={}, path={}", resumeId, storedFile.storagePath());
 
-            log.info(
-                    "File stored successfully — resumeId={}, path={}",
-                    resumeId,
-                    storedFile.storagePath()
-            );
+            final UUID finalResumeId = resumeId;
+            final StoredFile sf = storedFile;
+            Resume processingResume = transactionTemplate.execute(status -> {
+                Resume resume = requireResume(finalResumeId);
+                resume.setStoredFilename(sf.storedFilename());
+                resume.setStoragePath(sf.storagePath());
+                resume.setFileSize(sf.sizeBytes());
+                resume.setMimeType(sf.mimeType());
+                resume.setStatus(ResumeStatus.PROCESSING);
+                return resumeRepository.save(resume);
+            });
+
+            resumeProcessingService.processAsync(resumeId);
+
+            log.info("Resume uploaded successfully and queued for processing — resumeId={}", resumeId);
+            return toResponse(processingResume);
 
         } catch (ResumeStorageException ex) {
-
-            log.error(
-                    "File storage failed — resumeId={}",
-                    resumeId,
-                    ex
-            );
-
-            markAsFailed(resumeId);
-
+            log.error("File storage failed — resumeId={}", resumeId, ex);
+            if (resumeId != null) {
+                markAsFailed(resumeId);
+            }
+            releaseQuotaSafely(resumeId, reservationId, "File storage failure");
             throw ex;
-        }
-
-        // =========================================================
-        // STEP 4 — Save storage metadata + PROCESSING
-        // =========================================================
-
-        final StoredFile sf =
-                storedFile;
-
-        Resume processingResume =
-                transactionTemplate.execute(status -> {
-
-                    Resume resume =
-                            requireResume(resumeId);
-
-                    resume.setStoredFilename(
-                            sf.storedFilename()
-                    );
-
-                    resume.setStoragePath(
-                            sf.storagePath()
-                    );
-
-                    resume.setFileSize(
-                            sf.sizeBytes()
-                    );
-
-                    resume.setMimeType(
-                            sf.mimeType()
-                    );
-
-                    resume.setStatus(
-                            ResumeStatus.PROCESSING
-                    );
-
-                    return resumeRepository
-                            .save(resume);
-                });
-
-        // =========================================================
-        // STEP 5 — Start background processing
-        // =========================================================
-
-        try {
-
-            resumeProcessingService
-                    .processAsync(resumeId);
-
         } catch (Exception ex) {
-
-            /*
-             * This normally only happens if the executor rejects
-             * the task.
-             */
-            log.error(
-                    "Could not schedule resume processing — resumeId={}",
-                    resumeId,
-                    ex
-            );
-
-            markAsFailed(resumeId);
-
-            throw new AiServiceException(
-                    "Resume was uploaded but could not be scheduled for processing.",
-                    ex
-            );
+            log.error("Resume upload failed before async processing — resumeId={}", resumeId, ex);
+            if (resumeId != null) {
+                markAsFailed(resumeId);
+            }
+            releaseQuotaSafely(resumeId, reservationId, "Resume upload failed before async processing");
+            if (ex instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new AiServiceException("Resume upload failed before processing.", ex);
         }
+    }
 
-        // =========================================================
-        // STEP 6 — Return immediately
-        // =========================================================
-
-        log.info(
-                "Resume uploaded successfully and queued for processing — resumeId={}",
-                resumeId
-        );
-
-        return toResponse(
-                processingResume
-        );
+    private void releaseQuotaSafely(UUID resumeId, UUID reservationId, String reason) {
+        if (paymentBillingClient == null || reservationId == null) {
+            return;
+        }
+        boolean released = paymentBillingClient.releaseResumeQuota(reservationId, reason);
+        if (resumeId != null) {
+            try {
+                transactionTemplate.executeWithoutResult(status ->
+                        resumeRepository.findById(resumeId).ifPresent(r -> {
+                            r.setQuotaStatus(released ? "RELEASED" : "RELEASE_PENDING");
+                            resumeRepository.save(r);
+                        }));
+            } catch (Exception ex) {
+                log.warn("Could not update quotaStatus on resume {}: {}", resumeId, ex.getMessage());
+            }
+        }
     }
 
     // =============================================================

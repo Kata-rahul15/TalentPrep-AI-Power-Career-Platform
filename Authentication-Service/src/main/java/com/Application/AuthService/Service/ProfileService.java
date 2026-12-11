@@ -1,12 +1,14 @@
 package com.Application.AuthService.Service;
 
 import com.Application.AuthService.Dto.*;
+import com.Application.AuthService.Entity.AccountStatus;
 import com.Application.AuthService.Entity.AuthProvider;
 import com.Application.AuthService.Entity.RefreshToken;
 import com.Application.AuthService.Entity.Role;
 import com.Application.AuthService.Entity.UserEntity;
 import com.Application.AuthService.Exception.AccountAlreadyVerifiedException;
 import com.Application.AuthService.Exception.AccountNotVerified;
+import com.Application.AuthService.Exception.AccountRestrictedException;
 import com.Application.AuthService.Exception.EmailAlreadyExistsException;
 import com.Application.AuthService.Exception.InvalidOtpException;
 import com.Application.AuthService.Security.CustomUserPrincipal;
@@ -26,13 +28,15 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.security.SecureRandom;
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -47,6 +51,7 @@ public class ProfileService {
     private final RefreshTokenService refreshTokenService;
     private final OtpService otpService;
     private final BlacklistService blacklistService;
+    private final UserAccessControlService userAccessControlService;
 
     @Value("${auth.cookies.secure:true}")
     private boolean cookieSecure;
@@ -55,37 +60,39 @@ public class ProfileService {
     private String cookieSameSite;
 
     public LoginResponse login(LoginRequest request) {
-        Authentication authentication;
-
-        try {
-            authentication = authenticationManager.authenticate(
-                    new UsernamePasswordAuthenticationToken(
-                            request.getEmail(),
-                            request.getPassword()
-                    )
-            );
-        } catch (AuthenticationException e) {
-            e.printStackTrace();
-            throw e;
-        }
+        Authentication authentication = authenticationManager.authenticate(
+                new UsernamePasswordAuthenticationToken(
+                        request.getEmail(),
+                        request.getPassword()
+                )
+        );
 
         CustomUserPrincipal principal =
                 (CustomUserPrincipal) authentication.getPrincipal();
 
         assert principal != null;
         UserEntity user = principal.getUser();
-        if (!user.getIsAccountVerified()) {
+        ensureAccountActive(user);
+        if (!Boolean.TRUE.equals(user.getIsAccountVerified())) {
             throw new AccountNotVerified("Verify Your Account", request.getEmail());
         }
-        String role = user.getRole().name().replace("ROLE_", "");
+
+        user.setLastLoginAt(Timestamp.from(Instant.now()));
+        userRepository.save(user);
+
+        Role roleEnum = user.getRole() != null ? user.getRole() : Role.ROLE_USER;
+        String role = roleEnum.name().replace("ROLE_", "");
         String userId = user.getUserId();
-        String accessToken = jwtUtil.generateAccessToken(request.getEmail(), role , userId);
+        String accessToken = jwtUtil.generateAccessToken(user.getEmail(), role, userId);
         RefreshToken refreshToken = refreshTokenService.createRefreshToken(user);
-        System.out.println(refreshToken.getToken());
+
         return LoginResponse.builder()
+                .userId(userId)
                 .username(user.getUsername())
-                .email(request.getEmail())
+                .email(user.getEmail())
                 .role(role)
+                .roles(List.of(roleEnum.name()))
+                .status(user.effectiveStatus().name())
                 .AccessToken(accessToken)
                 .RefreshToken(refreshToken.getToken())
                 .build();
@@ -93,6 +100,10 @@ public class ProfileService {
 
     @Transactional(rollbackOn = Exception.class)
     public ProfileResponse register(ProfileRequest request) {
+        if (!userAccessControlService.isRegistrationEnabled()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Public registration is currently disabled by an administrator.");
+        }
         if (userRepository.existsByEmail(request.getEmail())) {
             throw new EmailAlreadyExistsException("Email Already Exists");
         }
@@ -105,7 +116,9 @@ public class ProfileService {
                 .password(passwordEncoder.encode(request.getPassword()))
                 .userId(UUID.randomUUID().toString())
                 .role(Role.ROLE_USER)
+                .status(AccountStatus.ACTIVE)
                 .provider(AuthProvider.LOCAL)
+                .planCode("FREE")
                 .isAccountVerified(false)
                 .build();
         emailService.sendVerifyOtp(request.getEmail(),
@@ -133,12 +146,36 @@ public class ProfileService {
     }
 
     private ProfileResponse convertToResponse(UserEntity newUserEntity) {
+        Role roleEnum = newUserEntity.getRole() != null ? newUserEntity.getRole() : Role.ROLE_USER;
+        String role = roleEnum.name().replace("ROLE_", "");
         return ProfileResponse.builder()
                 .userId(newUserEntity.getUserId())
                 .username(newUserEntity.getUsername())
                 .email(newUserEntity.getEmail())
+                .role(role)
+                .roles(List.of(roleEnum.name()))
+                .status(newUserEntity.effectiveStatus().name())
                 .isAccountVerified(newUserEntity.getIsAccountVerified())
+                .planCode(newUserEntity.getPlanCode() != null ? newUserEntity.getPlanCode() : "FREE")
+                .lastLoginAt(newUserEntity.getLastLoginAt())
+                .createdAt(newUserEntity.getCreatedAt())
                 .build();
+    }
+
+    private void ensureAccountActive(UserEntity user) {
+        AccountStatus status = user.effectiveStatus();
+        if (status == AccountStatus.BLOCKED) {
+            throw new AccountRestrictedException(status, "ACCOUNT_BLOCKED",
+                    "Your account has been blocked by an administrator.");
+        }
+        if (status == AccountStatus.SUSPENDED) {
+            throw new AccountRestrictedException(status, "ACCOUNT_SUSPENDED",
+                    "Your account is currently suspended.");
+        }
+        if (status == AccountStatus.DELETED) {
+            throw new AccountRestrictedException(status, "ACCOUNT_DELETED",
+                    "This account has been deactivated.");
+        }
     }
 
     public ForgotPasswordResponse forgotPassword(ForgotPasswordRequest request) {
@@ -193,10 +230,8 @@ public class ProfileService {
 
         UserEntity user = userRepository.findByEmail(email).orElseThrow(()->
                 new ResponseStatusException(HttpStatus.BAD_REQUEST,"User Not Found"));
-        return ProfileResponse.builder()
-                .username(user.getUsername())
-                .email(user.getEmail())
-                .build();
+        ensureAccountActive(user);
+        return convertToResponse(user);
     }
 
     public void resendOtp(ResendOtpRequest request) {
@@ -216,6 +251,7 @@ public class ProfileService {
                 refreshTokenService.rotateRefreshToken(refreshToken);
 
         UserEntity user = token.getUser();
+        ensureAccountActive(user);
 
         String role = user.getRole()
                 .name()

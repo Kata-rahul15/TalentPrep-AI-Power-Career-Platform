@@ -9,6 +9,8 @@ import {
   Bot,
   User,
   Settings,
+  CreditCard,
+  ShieldCheck,
   LogOut,
   Menu,
   ChevronLeft,
@@ -26,6 +28,7 @@ const workspaceNav = [
 ]
 
 const accountNav = [
+  { to: '/billing', label: 'Billing & Plans', icon: CreditCard, match: (p: string) => p.startsWith('/billing') },
   { to: '/profile', label: 'Profile', icon: User, match: (p: string) => p === '/profile' },
   { to: '/settings', label: 'Settings', icon: Settings, match: (p: string) => p === '/settings' },
 ]
@@ -243,6 +246,31 @@ export default function AppSidebar({ collapsed, onToggle }: AppSidebarProps) {
             </div>
           )
         })}
+
+        {user?.role?.toUpperCase().includes('ADMIN') && (
+          <div className="w-full flex justify-center">
+            <SidebarTooltip label="Admin Console" show={collapsed}>
+              <NavLink
+                to="/admin"
+                className={cn(
+                  'flex items-center gap-2.5 rounded-lg transition-colors duration-150 h-8.5 w-full font-medium text-xs',
+                  collapsed ? 'justify-center px-0' : 'px-2.5',
+                  location.pathname.startsWith('/admin')
+                    ? 'bg-[#CDF22B] text-[#080908] font-bold shadow-2xs'
+                    : 'text-[#D8D5CB] hover:bg-[#181A16] hover:text-[#FAF8F3]'
+                )}
+              >
+                <ShieldCheck
+                  className={cn(
+                    'w-4 h-4 flex-shrink-0',
+                    location.pathname.startsWith('/admin') ? 'text-[#080908]' : 'text-[#D8D5CB]'
+                  )}
+                />
+                {!collapsed && <span className="truncate">Admin Console</span>}
+              </NavLink>
+            </SidebarTooltip>
+          </div>
+        )}
 
         {/* Logout */}
         <div className="w-full flex justify-center pt-1">

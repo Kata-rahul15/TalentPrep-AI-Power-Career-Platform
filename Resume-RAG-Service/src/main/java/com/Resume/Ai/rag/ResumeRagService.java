@@ -2,6 +2,7 @@ package com.Resume.Ai.rag;
 
 import com.Resume.Ai.Entity.Resume;
 import com.Resume.Ai.Repositories.ResumeRepository;
+import com.Resume.Ai.billing.AiUsageContext;
 import com.Resume.Ai.dto.ChunkSourceMetadata;
 import com.Resume.Ai.dto.ResumeChatRequest;
 import com.Resume.Ai.dto.ResumeChatResponse;
@@ -54,6 +55,7 @@ public class ResumeRagService {
     private final ResumeRepository resumeRepository;
     private final ResumeKnowledgeService knowledgeService;
     private final ChatClient chatClient;
+    private String chatModelName = "qwen/qwen3.8-27b";
 
     public ResumeRagService(
             ResumeRepository resumeRepository,
@@ -63,6 +65,11 @@ public class ResumeRagService {
         this.resumeRepository = resumeRepository;
         this.knowledgeService = knowledgeService;
         this.chatClient = chatClient;
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${spring.ai.openai.chat.options.model:qwen/qwen3.8-27b}")
+    public void setChatModelName(String chatModelName) {
+        this.chatModelName = chatModelName;
     }
 
     /**
@@ -220,11 +227,18 @@ public class ResumeRagService {
             long startTime =
                     System.currentTimeMillis();
 
-            answer =
-                    chatClient
+            answer = AiUsageContext.supplyWith(
+                    authenticatedUserId,
+                    "RESUME_RAG",
+                    "RAG_QA",
+                    resumeId,
+                    "GROQ",
+                    chatModelName,
+                    () -> chatClient
                             .prompt(prompt)
                             .call()
-                            .content();
+                            .content()
+            );
 
             long latencyMs =
                     System.currentTimeMillis()

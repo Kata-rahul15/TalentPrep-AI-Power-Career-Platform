@@ -12,11 +12,19 @@ Routes frontend requests to the appropriate backend microservice without exposin
 
 | Route | Target Service |
 |---|---|
-| `/api/auth/**` | Authentication-Service |
+| `/api/auth/**` | Authentication-Service (`/api/auth/admin/**` enforced as `ROLE_ADMIN`; `/api/auth/internal/**` blocked externally) |
 | `/api/resumes/**` | Resume-RAG-Service |
 | `/api/job-descriptions/**` | Resume-RAG-Service |
 | `/api/interviews/**` | Interview-Service |
 | `/ws/interviews/**` | Interview-Service WebSocket |
+| `/api/payments/**`, `/api/subscriptions/**`, `/api/billing/**` | Payment-Service |
+| `/api/admin/billing/**` | Payment-Service (`ROLE_ADMIN` enforced at Gateway + downstream) |
+| `/api/admin/services/health` | API Gateway aggregated microservice & Redis health check (`ROLE_ADMIN`) |
+
+**Admin & Perimeter Hardening:**
+- Admin routes (`/api/auth/admin/**`, `/api/admin/**`, `/api/payments/refunds`) are evaluated **before** public route exemptions and require a valid non-revoked JWT with `ADMIN` / `ROLE_ADMIN` role.
+- Internal service paths (`/api/auth/internal/**`, `/internal/**`) are blocked from public Gateway ingress (`403 Forbidden`), and `X-Internal-Service-Token` / `X-Internal-Service-Name` headers are stripped on ingress.
+- Redis checks both per-token blacklists (`blacklist :{token}`) and user-level restrictions (`user:blocked:{userId}`, `user:revoked_after:{userId}`).
 
 Service destinations are configurable through environment variables, allowing the gateway to work across local and deployed environments.
 

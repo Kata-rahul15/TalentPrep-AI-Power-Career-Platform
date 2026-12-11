@@ -1,0 +1,68 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:auth_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+  security:
+    oauth2:
+      client:
+        registration:
+          github:
+            client-id: test-github-client-id
+            client-secret: test-github-client-secret
+            redirect-uri: "http://localhost:8080/api/auth/login/oauth2/code/{registrationId}"
+          google:
+            client-id: test-google-client-id
+            client-secret: test-google-client-secret
+            redirect-uri: "http://localhost:8080/api/auth/login/oauth2/code/{registrationId}"
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      username:
+      password:
+
+jwt_secret_key: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+db_url: jdbc:h2:mem:auth_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+db_username: sa
+db_password:
+redis_host: localhost
+redis_port: 6379
+redis_username:
+redis_password:
+github_client_id: test-github-client-id
+github_client_secret: test-github-client-secret
+google_client_id: test-google-client-id
+google_client_secret: test-google-client-secret
+baseUrl: http://localhost:8080/api/auth
+BREVO_API_KEY: test-brevo-key
+
+jwt:
+  secret:
+    key: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+brevo:
+  api-key: test-brevo-key
+
+app:
+  url-redirect: http://localhost:5173/home
+  url-frontend: http://localhost:5173
+
+auth:
+  cookies:
+    secure: false
+    same-site: Lax
+  admin-bootstrap:
+    enabled: true
+    email: admin123@mail.com
+    password: admin123
+    username: Platform Admin
+
+security:
+  internal-services:
+    payment-token: test-auth-internal-token

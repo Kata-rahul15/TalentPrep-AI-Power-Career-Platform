@@ -50,10 +50,38 @@ code-execution:
   max-code-size-bytes: 65536
 
 talentprep:
+  ai:
+    pricing:
+      default-currency: ${AI_PRICING_CURRENCY:USD}
+      pricing-version: ${AI_PRICING_VERSION:v1-2026-12}
+      models:
+        - provider: GROQ
+          model: ${INTERVIEW_AI_MODEL:qwen/qwen3.8-27b}
+          input-rate-per-million: ${AI_PRICE_QWEN_INPUT:0.20000000}
+          output-rate-per-million: ${AI_PRICE_QWEN_OUTPUT:0.60000000}
+          cached-input-rate-per-million: ${AI_PRICE_QWEN_CACHED:0.00000000}
+          other-token-rate-per-million: 0.00000000
+          currency: ${AI_PRICING_CURRENCY:USD}
+          pricing-version: ${AI_PRICING_VERSION:v1-2026-12}
+          effective-date: ${AI_PRICING_EFFECTIVE_DATE:2026-01-01T00:00:00Z}
+          active: true
+  billing:
+    payment-service-url: ${PAYMENT_SERVICE_URL:http://localhost:8084}
+    internal-token: ${PAYMENT_INTERNAL_SERVICE_TOKEN:}
+    remote-quota-enforced: ${BILLING_REMOTE_ENFORCED:true}
+    usage-reporting-enabled: ${USAGE_REPORTING_ENABLED:true}
+    connect-timeout-ms: ${BILLING_CONNECT_TIMEOUT_MS:3000}
+    read-timeout-ms: ${BILLING_READ_TIMEOUT_MS:5000}
+    usage-flush-interval-ms: ${AI_USAGE_OUTBOX_INTERVAL_MS:20000}
+    usage-batch-size: ${AI_USAGE_OUTBOX_BATCH_SIZE:50}
+    usage-max-retries: ${AI_USAGE_OUTBOX_MAX_RETRIES:10}
+    usage-retry-base-delay-seconds: ${AI_USAGE_RETRY_BASE_DELAY_SECONDS:10}
+    usage-retry-max-delay-seconds: ${AI_USAGE_RETRY_MAX_DELAY_SECONDS:300}
+    cost-calculation-async-enabled: ${AI_COST_CALCULATION_ASYNC_ENABLED:true}
   entitlement:
-    enforced: ${ENTITLEMENT_ENFORCED:false}
+    enforced: ${ENTITLEMENT_ENFORCED:true}
     free-tier-session-limit: 3
-    pro-tier-monthly-limit: 50
+    pro-tier-monthly-limit: 10
   coding:
     execution-timeout-seconds: 5
     memory-limit-mb: 256

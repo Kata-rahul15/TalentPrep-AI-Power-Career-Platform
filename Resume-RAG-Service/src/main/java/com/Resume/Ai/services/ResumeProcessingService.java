@@ -9,6 +9,8 @@ import com.Resume.Ai.Repositories.ResumeEvaluationRepository;
 import com.Resume.Ai.Repositories.ResumeRepository;
 import com.Resume.Ai.Repositories.ResumeSectionRepository;
 import com.Resume.Ai.analysis.ResumeAiAnalyzer;
+import com.Resume.Ai.billing.AiUsageContext;
+import com.Resume.Ai.billing.PaymentBillingClient;
 import com.Resume.Ai.chunking.Chunk;
 import com.Resume.Ai.chunking.ResumeChunker;
 import com.Resume.Ai.dto.*;
@@ -26,7 +28,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.core.io.Resource;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Async;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -55,6 +59,24 @@ public class ResumeProcessingService {
     private final VectorStore vectorStore;
 
     private final TransactionTemplate transactionTemplate;
+    private PaymentBillingClient paymentBillingClient;
+    private String resumeAnalysisModel = "openai/gpt-oss-120b";
+    private String embeddingModelName = "gemini-embedding-001";
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setPaymentBillingClient(PaymentBillingClient paymentBillingClient) {
+        this.paymentBillingClient = paymentBillingClient;
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${talentprep.ai.resume.model:openai/gpt-oss-120b}")
+    public void setResumeAnalysisModel(String resumeAnalysisModel) {
+        this.resumeAnalysisModel = resumeAnalysisModel;
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${spring.ai.google.genai.embedding.text.options.model:gemini-embedding-001}")
+    public void setEmbeddingModelName(String embeddingModelName) {
+        this.embeddingModelName = embeddingModelName;
+    }
 
     public ResumeProcessingService(
             ResumeRepository resumeRepository,
@@ -260,10 +282,15 @@ public class ResumeProcessingService {
             /*
              * The AI client handles configured transient retries.
              */
-            analysis =
-                    resumeAiAnalyzer.analyze(
-                            parsedText.normalizedText()
-                    );
+            analysis = AiUsageContext.supplyWith(
+                    resume.getUserId(),
+                    "RESUME_ANALYSIS",
+                    "ANALYZE_AND_ATS",
+                    resumeId,
+                    "GROQ",
+                    resumeAnalysisModel,
+                    () -> resumeAiAnalyzer.analyze(parsedText.normalizedText())
+            );
 
             log.info(
                     "Resume AI analysis completed — resumeId={}",
@@ -314,9 +341,17 @@ public class ResumeProcessingService {
                     resumeId
             );
 
-            indexResumeVectorsAndChunks(
+            AiUsageContext.runWith(
+                    resume.getUserId(),
+                    "RESUME_EMBEDDING",
+                    "INDEX_RESUME_CHUNKS",
                     resumeId,
-                    parsedText
+                    "GOOGLE",
+                    embeddingModelName,
+                    () -> indexResumeVectorsAndChunks(
+                            resumeId,
+                            parsedText
+                    )
             );
 
             log.info(
@@ -364,11 +399,51 @@ public class ResumeProcessingService {
                             managedResume
                     );
                 });
+        if (paymentBillingClient != null && readyResume.getQuotaReservationId() != null) {
+            boolean consumed = paymentBillingClient.consumeResumeQuota(readyResume.getQuotaReservationId(), readyResume.getId());
+            String nextQuotaStatus = consumed ? "CONSUMED" : "CONSUME_PENDING";
+            transactionTemplate.executeWithoutResult(status ->
+                    resumeRepository.findById(readyResume.getId()).ifPresent(r -> {
+                        r.setQuotaStatus(nextQuotaStatus);
+                        resumeRepository.save(r);
+                    }));
+        }
         log.info(
                 "Resume processing completed successfully — resumeId={}, status={}",
                 readyResume.getId(),
                 readyResume.getStatus()
         );
+    }
+
+    @Scheduled(fixedDelayString = "${talentprep.billing.quota-reconcile-interval-ms:15000}")
+    public void reconcilePendingQuotaFinalizations() {
+        if (paymentBillingClient == null) {
+            return;
+        }
+        List<Resume> pending = resumeRepository.findByQuotaStatusIn(
+                List.of("CONSUME_PENDING", "RELEASE_PENDING"), PageRequest.of(0, 50));
+        for (Resume resume : pending) {
+            if (resume.getQuotaReservationId() == null) {
+                continue;
+            }
+            if ("CONSUME_PENDING".equals(resume.getQuotaStatus())) {
+                if (paymentBillingClient.consumeResumeQuota(resume.getQuotaReservationId(), resume.getId())) {
+                    updateQuotaStatus(resume.getId(), "CONSUMED");
+                }
+            } else if ("RELEASE_PENDING".equals(resume.getQuotaStatus())) {
+                if (paymentBillingClient.releaseResumeQuota(resume.getQuotaReservationId(), "Background resume processing failed")) {
+                    updateQuotaStatus(resume.getId(), "RELEASED");
+                }
+            }
+        }
+    }
+
+    private void updateQuotaStatus(UUID resumeId, String quotaStatus) {
+        transactionTemplate.executeWithoutResult(status ->
+                resumeRepository.findById(resumeId).ifPresent(r -> {
+                    r.setQuotaStatus(quotaStatus);
+                    resumeRepository.save(r);
+                }));
     }
 
     // =============================================================
@@ -670,39 +745,23 @@ public class ResumeProcessingService {
     // =============================================================
 
     private void markAsFailed(UUID resumeId) {
-
+        UUID reservationId = null;
         try {
-
-            transactionTemplate.execute(status -> {
-
-                resumeRepository
-                        .findById(resumeId)
-                        .ifPresent(resume -> {
-
-                            resume.setStatus(
-                                    ResumeStatus.FAILED
-                            );
-
-                            resumeRepository.save(
-                                    resume
-                            );
-
-                            log.warn(
-                                    "Resume marked FAILED — resumeId={}",
-                                    resumeId
-                            );
-                        });
-
-                return null;
-            });
-
+            reservationId = transactionTemplate.execute(status ->
+                    resumeRepository.findById(resumeId).map(resume -> {
+                        resume.setStatus(ResumeStatus.FAILED);
+                        resumeRepository.save(resume);
+                        log.warn("Resume marked FAILED — resumeId={}", resumeId);
+                        return resume.getQuotaReservationId();
+                    }).orElse(null));
         } catch (Exception ex) {
+            log.error("Could not mark resume as FAILED — resumeId={}", resumeId, ex);
+        }
 
-            log.error(
-                    "Could not mark resume as FAILED — resumeId={}",
-                    resumeId,
-                    ex
-            );
+        if (paymentBillingClient != null && reservationId != null) {
+            boolean released = paymentBillingClient.releaseResumeQuota(
+                    reservationId, "Background resume processing failed");
+            updateQuotaStatus(resumeId, released ? "RELEASED" : "RELEASE_PENDING");
         }
     }
 

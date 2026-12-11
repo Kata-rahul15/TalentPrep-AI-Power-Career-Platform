@@ -130,6 +130,8 @@ export function useCreateInterviewSession() {
       if (session?.id) {
         queryClient.setQueryData(interviewKeys.session(session.id), session)
       }
+      queryClient.invalidateQueries({ queryKey: ['billing'] })
+      queryClient.invalidateQueries({ queryKey: ['interviews', 'setup'] })
     },
   })
 }
@@ -144,6 +146,8 @@ export function useStartInterviewSession() {
     onSuccess: (data, sessionId) => {
       queryClient.setQueryData(interviewKeys.question(sessionId), data)
       queryClient.invalidateQueries({ queryKey: interviewKeys.session(sessionId) })
+      queryClient.invalidateQueries({ queryKey: ['billing'] })
+      queryClient.invalidateQueries({ queryKey: ['interviews', 'setup'] })
     },
   })
 }

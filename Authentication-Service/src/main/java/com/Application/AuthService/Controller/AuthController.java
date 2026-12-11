@@ -76,11 +76,15 @@ public class AuthController {
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE, AccessCookie.toString())
                 .header(HttpHeaders.SET_COOKIE, RefreshCookie.toString())
-                .body(new LoginSuccessfull(
-                        response.getUsername(),
-                        response.getEmail(),
-                        response.getRole(),
-                        "Login Successfully Completed"));
+                .body(LoginSuccessfull.builder()
+                        .userId(response.getUserId())
+                        .username(response.getUsername())
+                        .email(response.getEmail())
+                        .role(response.getRole())
+                        .roles(response.getRoles())
+                        .status(response.getStatus())
+                        .message("Login Successfully Completed")
+                        .build());
 
     }
 

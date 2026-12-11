@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react'
 import { resumeApi } from '../services/resumeApi'
+import { getErrorMessage } from '@/core/api/apiClient'
 import type { UploadResumeResponse } from '../types/resume.types'
 
 const STORAGE_KEY = 'talentprep_selected_resume_id'
@@ -144,10 +145,7 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
       return canonicalId
     } catch (err: any) {
       console.error('[ResumeContext] Upload failed:', err)
-      const errorMsg =
-        err?.response?.data?.message ||
-        err?.message ||
-        'Failed to upload resume. Please check your network and try again.'
+      const errorMsg = getErrorMessage(err) || 'Failed to upload resume. Please check your network and try again.'
 
       setActiveUpload((prev) => ({
         ...prev,

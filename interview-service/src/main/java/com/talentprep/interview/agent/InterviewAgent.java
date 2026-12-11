@@ -3,6 +3,7 @@ package com.talentprep.interview.agent;
 import com.talentprep.interview.agent.dto.AgentEvaluationResponse;
 import com.talentprep.interview.agent.dto.AgentQuestionResponse;
 import com.talentprep.interview.agent.dto.ConversationTurn;
+import com.talentprep.interview.billing.InterviewAiUsageContext;
 import com.talentprep.interview.context.dto.CandidateContext;
 import com.talentprep.interview.entity.enums.DifficultyLevel;
 import com.talentprep.interview.entity.enums.RoundType;
@@ -44,13 +45,15 @@ public class InterviewAgent {
                         .triggersFollowUp(true)
                         .followUpReason(lastTurn.getFollowUpReason())
                         .build();
-                return strategy.generateFollowUpQuestion(
-                        lastTurn.getQuestionText(),
-                        lastTurn.getCandidateAnswer(),
-                        eval,
-                        context,
-                        history,
-                        questionDifficulty);
+                return InterviewAiUsageContext.withOperation(
+                        "FOLLOW_UP_QUESTION_GENERATION",
+                        () -> strategy.generateFollowUpQuestion(
+                                lastTurn.getQuestionText(),
+                                lastTurn.getCandidateAnswer(),
+                                eval,
+                                context,
+                                history,
+                                questionDifficulty));
             }
         }
 

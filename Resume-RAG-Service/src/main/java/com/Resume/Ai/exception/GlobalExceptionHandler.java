@@ -101,6 +101,18 @@ public class GlobalExceptionHandler {
         return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to perform vector similarity search.");
     }
 
+    @ExceptionHandler(QuotaExceededException.class)
+    public ResponseEntity<ApiError> handleQuotaExceeded(QuotaExceededException ex) {
+        log.warn("Resume quota exceeded: {}", ex.getMessage());
+        return buildError(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage());
+    }
+
+    @ExceptionHandler(QuotaServiceUnavailableException.class)
+    public ResponseEntity<ApiError> handleQuotaServiceUnavailable(QuotaServiceUnavailableException ex) {
+        log.error("Quota service unavailable: {}", ex.getMessage());
+        return buildError(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
+    }
+
     @ExceptionHandler(AiServiceException.class)
     public ResponseEntity<ApiError> handleAiServiceError(AiServiceException ex) {
         log.error("AI service failure: {}", ex.getMessage(), ex);

@@ -114,6 +114,12 @@ It runs on port `8083` behind the [API Gateway](../api-gateway/README.md), which
 - Resume data is retrieved through authenticated internal calls to Resume-RAG-Service.
 - Internal communication uses `X-Internal-Service-Name` and `X-Internal-Service-Token` headers.
 
+### AI Usage Metering & Cost Calculation
+
+- **`InterviewAiUsageCaptureAdvisor` & `InterviewAiUsageContext`:** Captures provider-reported token usage per distinct LLM invocation (primary question generation, next-question preparation, coding fallback generation, answer evaluation, follow-up decision, follow-up question generation) with `interviewId`, `answerId`, `questionId`, and `evaluationTaskId`.
+- **`AiCostCalculationService`:** Business service inside `Interview-Service` (not a separate microservice) that resolves configurable model pricing (`talentprep.ai.pricing.*`), computes `BigDecimal` costs without double-counting cached tokens, marks missing pricing/metadata `UNPRICED`, and persists calculated usage to `interview_ai_usage_outbox`.
+- **`InterviewAiUsageOutboxService`:** Schedules post-commit cost calculation and delivers calculated usage batches asynchronously to `Payment-Service` (`POST /internal/payments/usage/batch`) with exponential backoff retries.
+
 ## Interview Session Processing
 
 ### Answer Evaluation and Question Flow

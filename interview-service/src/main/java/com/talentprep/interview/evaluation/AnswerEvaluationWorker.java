@@ -72,7 +72,7 @@ public class AnswerEvaluationWorker {
             questionId = snap.questionId();
 
             // Execute AI evaluation outside DB lock
-            AnswerEvaluation evaluation = evaluationService.evaluateAndSave(snap.answer(), context, history);
+            AnswerEvaluation evaluation = evaluationService.evaluateAndSave(snap.answer(), context, history, taskId);
 
             transactionTemplate.executeWithoutResult(status -> {
                 InterviewAnswer managedAnswer = answerRepository.findById(answerId)

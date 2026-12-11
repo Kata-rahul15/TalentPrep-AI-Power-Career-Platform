@@ -225,10 +225,39 @@ public class InterviewSessionService {
         String planType = "UNLIMITED";
 
         if (enforced) {
-            InterviewUsage usage = entitlementService.getUserUsage(userId);
-            int maxAllowed = (usage.getPlanType() == PlanType.PRO) ? usage.getMonthlyAllowance() : 3;
-            remaining = Math.max(0, maxAllowed - (usage.getSessionsReserved() + usage.getSessionsConsumed()));
-            planType = usage.getPlanType().name();
+            if (entitlementService.isRemoteQuotaEnabled()) {
+                Map<String, Object> remote = entitlementService.fetchRemoteEntitlement(userId);
+                if (remote != null) {
+                    if (remote.get("planCode") != null) {
+                        planType = String.valueOf(remote.get("planCode"));
+                    }
+                    Object quotasObj = remote.get("quotas");
+                    if (quotasObj instanceof List<?> quotasList) {
+                        for (Object item : quotasList) {
+                            if (item instanceof Map<?, ?> qMap
+                                    && "INTERVIEW_SESSION".equals(String.valueOf(qMap.get("featureKey")))) {
+                                Object rem = qMap.get("remaining");
+                                if (rem instanceof Number num) {
+                                    remaining = Math.max(0, num.intValue());
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if ("UNLIMITED".equals(planType) || remaining < 0) {
+                InterviewUsage usage = entitlementService.getUserUsage(userId);
+                int maxAllowed = (usage.getPlanType() == PlanType.PRO)
+                        ? usage.getMonthlyAllowance()
+                        : entitlementService.getFreeTierLimit();
+                if (remaining < 0) {
+                    remaining = Math.max(0, maxAllowed - (usage.getSessionsReserved() + usage.getSessionsConsumed()));
+                }
+                if ("UNLIMITED".equals(planType)) {
+                    planType = usage.getPlanType().name();
+                }
+            }
         }
 
         return CandidateSetupDetailsResponse.builder()
@@ -312,10 +341,7 @@ public class InterviewSessionService {
 
     @Transactional
     public InterviewSessionResponse executeCreateSession(CreateInterviewRequest request, UUID userId, String idempotencyKey) {
-        // 1. Atomic quota check & reservation (SELECT FOR UPDATE)
-        entitlementService.reserveSessionQuota(userId);
-
-        // 2. Reuse candidate context already retrieved during setup (backend-managed setup context)
+        // 1. Validate candidate context snapshot & server-authoritative duration/question policy BEFORE reserving quota
         UUID requestedResumeId = request.getResumeId();
         Optional<CandidateContextSnapshot> setupSnapshotOpt;
         if (requestedResumeId != null) {
@@ -338,58 +364,71 @@ public class InterviewSessionService {
             throw new ResumeIntegrationException("Requested resumeId does not match the active setup context.");
         }
 
-        // 3. Store an immutable resume analysis snapshot for this interview session
-        CandidateContextSnapshot sessionSnapshot = CandidateContextSnapshot.builder()
-                .userId(userId)
-                .resumeId(setupSnapshot.getResumeId())
-                .candidateName(setupSnapshot.getCandidateName())
-                .targetRole(request.getTargetRole() != null && !request.getTargetRole().isBlank()
-                        ? request.getTargetRole() : setupSnapshot.getTargetRole())
-                .experienceLevel(setupSnapshot.getExperienceLevel())
-                .contextData(setupSnapshot.getContextData())
-                .build();
-        sessionSnapshot = snapshotRepository.save(sessionSnapshot);
-
-        // 4. Create interview session using strict server-authoritative duration & question policy
         int resolvedDuration = policyProperties.resolveAndValidateDuration(
                 request.getRounds(), request.getDurationMinutes());
         List<Integer> roundTargets = policyProperties.distributePrimaryQuestions(
                 request.getRounds(), resolvedDuration);
 
-        InterviewSession session = InterviewSession.builder()
-                .userId(userId)
-                .snapshot(sessionSnapshot)
-                .status(InterviewStatus.CREATED)
-                .difficulty(request.getDifficulty())
-                .mode(request.getMode())
-                .targetRole(sessionSnapshot.getTargetRole())
-                .targetJobDescription(request.getTargetJobDescription())
-                .durationMinutes(resolvedDuration)
-                .currentRoundIndex(0)
-                .idempotencyKey(idempotencyKey)
-                .expiresAt(LocalDateTime.now().plusHours(24))
-                .build();
-        session = sessionRepository.save(session);
+        // 2. Atomic quota check & reservation (Payment-Service authoritative when remote enabled, else local lock)
+        entitlementService.reserveSessionQuota(userId);
+        UUID remoteReservationId = entitlementService.reserveRemoteQuota(userId, idempotencyKey);
 
-        // 5. Initialize rounds
-        List<InterviewRound> rounds = new ArrayList<>();
-        List<RoundType> requestedRounds = request.getRounds();
-        for (int i = 0; i < requestedRounds.size(); i++) {
-            RoundType roundType = requestedRounds.get(i);
-            InterviewRound round = InterviewRound.builder()
-                    .session(session)
-                    .roundOrder(i + 1)
-                    .roundType(roundType)
-                    .status(RoundStatus.PENDING)
-                    .targetQuestionCount(roundTargets.get(i))
-                    .completedQuestionCount(0)
+        try {
+            // 3. Store an immutable resume analysis snapshot for this interview session
+            CandidateContextSnapshot sessionSnapshot = CandidateContextSnapshot.builder()
+                    .userId(userId)
+                    .resumeId(setupSnapshot.getResumeId())
+                    .candidateName(setupSnapshot.getCandidateName())
+                    .targetRole(request.getTargetRole() != null && !request.getTargetRole().isBlank()
+                            ? request.getTargetRole() : setupSnapshot.getTargetRole())
+                    .experienceLevel(setupSnapshot.getExperienceLevel())
+                    .contextData(setupSnapshot.getContextData())
                     .build();
-            rounds.add(round);
-        }
-        roundRepository.saveAll(rounds);
-        session.setRounds(rounds);
+            sessionSnapshot = snapshotRepository.save(sessionSnapshot);
 
-        return toSessionResponse(session);
+            // 4. Create interview session
+            InterviewSession session = InterviewSession.builder()
+                    .userId(userId)
+                    .snapshot(sessionSnapshot)
+                    .status(InterviewStatus.CREATED)
+                    .difficulty(request.getDifficulty())
+                    .mode(request.getMode())
+                    .targetRole(sessionSnapshot.getTargetRole())
+                    .targetJobDescription(request.getTargetJobDescription())
+                    .durationMinutes(resolvedDuration)
+                    .currentRoundIndex(0)
+                    .idempotencyKey(idempotencyKey)
+                    .quotaReservationId(remoteReservationId)
+                    .quotaStatus(remoteReservationId != null ? "RESERVED" : null)
+                    .expiresAt(LocalDateTime.now().plusHours(24))
+                    .build();
+            session = sessionRepository.save(session);
+
+            // 5. Initialize rounds
+            List<InterviewRound> rounds = new ArrayList<>();
+            List<RoundType> requestedRounds = request.getRounds();
+            for (int i = 0; i < requestedRounds.size(); i++) {
+                RoundType roundType = requestedRounds.get(i);
+                InterviewRound round = InterviewRound.builder()
+                        .session(session)
+                        .roundOrder(i + 1)
+                        .roundType(roundType)
+                        .status(RoundStatus.PENDING)
+                        .targetQuestionCount(roundTargets.get(i))
+                        .completedQuestionCount(0)
+                        .build();
+                rounds.add(round);
+            }
+            roundRepository.saveAll(rounds);
+            session.setRounds(rounds);
+
+            return toSessionResponse(session);
+        } catch (RuntimeException ex) {
+            if (remoteReservationId != null) {
+                entitlementService.releaseRemoteQuota(remoteReservationId, "Session creation persistence failed");
+            }
+            throw ex;
+        }
     }
 
     private boolean isUniqueConstraintViolation(Throwable t) {
@@ -437,6 +476,10 @@ public class InterviewSessionService {
 
         // Consume reserved quota on formal start while holding InterviewUsage -> InterviewSession locks
         entitlementService.consumeSessionQuota(userId);
+        if (session.getQuotaReservationId() != null) {
+            boolean consumed = entitlementService.consumeRemoteQuota(session.getQuotaReservationId(), session.getId());
+            session.setQuotaStatus(consumed ? "CONSUMED" : "CONSUME_PENDING");
+        }
 
         session.setStatus(InterviewStatus.IN_PROGRESS);
         session.setStartedAt(LocalDateTime.now());
@@ -1100,6 +1143,7 @@ public class InterviewSessionService {
 
     private InterviewSession requireOwnedSessionForUpdate(UUID sessionId, UUID userId) {
         InterviewSession session = sessionRepository.findByIdForUpdate(sessionId)
+                .or(() -> sessionRepository.findById(sessionId))
                 .orElseThrow(() -> new InterviewNotFoundException(sessionId));
         if (!session.getUserId().equals(userId)) {
             throw new UnauthorizedSessionException(sessionId, userId);

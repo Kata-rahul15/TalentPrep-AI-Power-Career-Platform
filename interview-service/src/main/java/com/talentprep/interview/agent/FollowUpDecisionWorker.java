@@ -2,6 +2,7 @@ package com.talentprep.interview.agent;
 
 import com.talentprep.interview.agent.dto.ConversationTurn;
 import com.talentprep.interview.agent.dto.FollowUpDecisionResponse;
+import com.talentprep.interview.billing.InterviewAiUsageContext;
 import com.talentprep.interview.config.InterviewPolicyProperties;
 import com.talentprep.interview.context.dto.CandidateContext;
 import com.talentprep.interview.entity.InterviewQuestion;
@@ -17,6 +18,7 @@ import com.talentprep.interview.session.AsyncInterviewTaskStateService;
 import com.talentprep.interview.session.QuestionFlowCoordinator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -38,6 +40,7 @@ public class FollowUpDecisionWorker {
     private final QuestionFlowCoordinator coordinator;
     private final InterviewPolicyProperties policyProperties;
     private final TransactionTemplate transactionTemplate;
+    private String chatModelName = "qwen/qwen3.8-27b";
 
     public FollowUpDecisionWorker(
             FollowUpGenerationService followUpService,
@@ -56,7 +59,13 @@ public class FollowUpDecisionWorker {
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
+    @Value("${spring.ai.openai.chat.options.model:qwen/qwen3.8-27b}")
+    public void setChatModelName(String chatModelName) {
+        this.chatModelName = chatModelName;
+    }
+
     private record FollowUpWorkContext(
+            UUID userId,
             UUID sessionId,
             UUID roundId,
             UUID rootId,
@@ -128,6 +137,7 @@ public class FollowUpDecisionWorker {
                 }
 
                 return new FollowUpWorkContext(
+                        session.getUserId(),
                         session.getId(),
                         round.getId(),
                         resolvedRootId,
@@ -167,12 +177,24 @@ public class FollowUpDecisionWorker {
             }
 
             // Phase 2: Call Spring AI (or fast-path policy check) with ZERO DB locks held
-            FollowUpDecisionResponse decision = followUpService.decideFollowUp(
-                    ctx.roundType(), ctx.questionText(), answerText, ctx.expectedAnswer(),
-                    context, history, ctx.depth(), ctx.followUpCountForParent(),
-                    ctx.liveRemainingSeconds(), difficulty,
-                    ctx.sessionFollowUpsUsed(), ctx.maxSessionFollowUps(),
-                    ctx.sessionDeliveredQuestions(), ctx.maxSessionTotalQuestions());
+            UUID finalSessionId = sessionId;
+            FollowUpDecisionResponse decision = InterviewAiUsageContext.supplyWith(
+                    ctx.userId(),
+                    finalSessionId,
+                    answerId,
+                    questionId,
+                    taskId,
+                    "AI_INTERVIEW",
+                    "FOLLOW_UP_DECISION",
+                    "GROQ",
+                    chatModelName,
+                    () -> followUpService.decideFollowUp(
+                            ctx.roundType(), ctx.questionText(), answerText, ctx.expectedAnswer(),
+                            context, history, ctx.depth(), ctx.followUpCountForParent(),
+                            ctx.liveRemainingSeconds(), difficulty,
+                            ctx.sessionFollowUpsUsed(), ctx.maxSessionFollowUps(),
+                            ctx.sessionDeliveredQuestions(), ctx.maxSessionTotalQuestions())
+            );
 
             String selected = decision == null || decision.getDecision() == null
                     ? "MOVE_ON" : decision.getDecision().trim().toUpperCase();

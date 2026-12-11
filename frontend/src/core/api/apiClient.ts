@@ -27,6 +27,7 @@ const UNSAFE_HTTP_METHODS = new Set(['post', 'put', 'patch', 'delete'])
 const STRIPPED_IDENTITY_HEADERS = [
   'X-Authenticated-User-Id',
   'X-Authenticated-User-Email',
+  'X-Authenticated-User-Role',
   'X-User-Id',
   'X-User-Email',
   'X-Internal-Service-Token',
@@ -267,6 +268,14 @@ export function getErrorMessage(error: unknown): string {
         return data.description
       }
 
+      const rawCode = typeof data.errorCode === 'string' ? data.errorCode : typeof data.code === 'string' ? data.code : ''
+      if (rawCode === 'QUOTA_EXCEEDED') {
+        return 'You have reached your current plan quota limit. Please upgrade your plan to continue.'
+      }
+      if (rawCode === 'PAYMENT_REQUIRED') {
+        return 'An active subscription or available quota is required for this action.'
+      }
+
       if (Array.isArray(data.errors) && data.errors.length > 0) {
         const firstErr = data.errors[0] as Record<string, unknown> | string
         if (typeof firstErr === 'string') return firstErr
@@ -322,6 +331,9 @@ export function getErrorMessage(error: unknown): string {
         }
         return 'Your session has expired. Please log in again.'
 
+      case 402:
+        return 'Quota limit reached or payment required. Please upgrade your plan to continue.'
+
       case 403:
         if (isRegisterRequest) {
           return 'Registration rejected. An account with this email may already exist.'
@@ -347,7 +359,7 @@ export function getErrorMessage(error: unknown): string {
         return 'Validation failed. Please check your inputs and try again.'
 
       case 429:
-        return 'Too many requests or quota exceeded. Please wait a moment before trying again.'
+        return 'Quota limit reached or too many requests. Please upgrade your plan or try again shortly.'
 
       case 500:
         return 'An internal server error occurred. Please try again later.'
@@ -386,4 +398,14 @@ export function getErrorMessage(error: unknown): string {
   }
 
   return 'An unexpected error occurred. Please try again.'
+}
+
+export function isQuotaError(error: unknown): boolean {
+  if (!axios.isAxiosError(error)) return false
+  const status = error.response?.status
+  if (status === 402 || status === 429) return true
+  const data = error.response?.data as Record<string, unknown> | undefined
+  const code = typeof data?.errorCode === 'string' ? data.errorCode : typeof data?.code === 'string' ? data.code : ''
+  const msg = typeof data?.message === 'string' ? data.message.toLowerCase() : ''
+  return code === 'QUOTA_EXCEEDED' || code === 'PAYMENT_REQUIRED' || msg.includes('quota') || msg.includes('limit')
 }

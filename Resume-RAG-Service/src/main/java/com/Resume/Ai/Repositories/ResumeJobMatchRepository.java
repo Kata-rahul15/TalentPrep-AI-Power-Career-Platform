@@ -11,4 +11,6 @@ import java.util.UUID;
 public interface ResumeJobMatchRepository extends JpaRepository<ResumeJobMatch, UUID> {
 
     List<ResumeJobMatch> findAllByResumeId(UUID resumeId);
+
+    long countByResume_UserId(UUID userId);
 }

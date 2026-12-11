@@ -1,0 +1,28 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:payment_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+talentprep:
+  payment:
+    default-provider: DUMMY
+    allow-dummy-provider: true
+  razorpay:
+    enabled: true
+    mode: TEST
+    key-id: rzp_test_unit_key
+    key-secret: rzp_test_unit_secret
+    webhook-secret: rzp_test_webhook_secret
+  internal-auth:
+    shared-token: test-internal-token-123456
+    allowed-services: auth-service,resume-rag-service,interview-service
+  jobs:
+    enabled: false

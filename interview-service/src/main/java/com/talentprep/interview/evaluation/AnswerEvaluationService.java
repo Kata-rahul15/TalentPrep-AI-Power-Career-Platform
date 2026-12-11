@@ -3,6 +3,7 @@ package com.talentprep.interview.evaluation;
 import com.talentprep.interview.agent.InterviewAgent;
 import com.talentprep.interview.agent.dto.AgentEvaluationResponse;
 import com.talentprep.interview.agent.dto.ConversationTurn;
+import com.talentprep.interview.billing.InterviewAiUsageContext;
 import com.talentprep.interview.context.dto.CandidateContext;
 import com.talentprep.interview.entity.AnswerEvaluation;
 import com.talentprep.interview.entity.InterviewAnswer;
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.UUID;
 
 @Service
 public class AnswerEvaluationService {
@@ -29,7 +31,7 @@ public class AnswerEvaluationService {
     public AnswerEvaluationService(
             InterviewAgent interviewAgent,
             AnswerEvaluationRepository evaluationRepository,
-            @Value("${INTERVIEW_AI_MODEL:qwen/qwen3.8-27b}") String evaluationModel) {
+            @Value("${spring.ai.openai.chat.options.model:qwen/qwen3.8-27b}") String evaluationModel) {
         this.interviewAgent = interviewAgent;
         this.evaluationRepository = evaluationRepository;
         this.evaluationModel = evaluationModel;
@@ -40,6 +42,15 @@ public class AnswerEvaluationService {
             InterviewAnswer answer,
             CandidateContext context,
             List<ConversationTurn> history) {
+        return evaluateAndSave(answer, context, history, null);
+    }
+
+    @Transactional
+    public AnswerEvaluation evaluateAndSave(
+            InterviewAnswer answer,
+            CandidateContext context,
+            List<ConversationTurn> history,
+            UUID evaluationTaskId) {
 
         InterviewQuestion question = answer.getQuestion();
         InterviewRound round = question.getRound();
@@ -68,12 +79,23 @@ public class AnswerEvaluationService {
             return evaluationRepository.save(minimal);
         }
 
-        AgentEvaluationResponse aiEval = interviewAgent.evaluateAnswer(
-                round.getRoundType(),
-                question.getQuestionText(),
-                answer.getAnswerText(),
-                context,
-                history
+        AgentEvaluationResponse aiEval = InterviewAiUsageContext.supplyWith(
+                round.getSession() != null ? round.getSession().getUserId() : null,
+                round.getSession() != null ? round.getSession().getId() : null,
+                answer.getId(),
+                question.getId(),
+                evaluationTaskId,
+                "AI_INTERVIEW",
+                "ANSWER_EVALUATION",
+                "GROQ",
+                evaluationModel,
+                () -> interviewAgent.evaluateAnswer(
+                        round.getRoundType(),
+                        question.getQuestionText(),
+                        answer.getAnswerText(),
+                        context,
+                        history
+                )
         );
 
         AnswerEvaluation evaluation = AnswerEvaluation.builder()

@@ -75,7 +75,13 @@ flowchart LR
 | `/agent`, `/jobs` | Protected | `AIAgent`, `Jobs` |
 | `/resume`, `/resume/upload`, `/resume/builder`, `/resume/details`, `/resume/evaluation`, `/resume/job-match`, `/resume/chat` | Protected | Resume module pages inside `ResumeLayout` |
 | `/interview`, `/interview/setup`, `/interview/:sessionId`, `/interview/:sessionId/report`, `/interview/:sessionId/review`, `/interview/:sessionId/transcript` | Protected | Interview module pages |
+| `/admin`, `/admin/users`, `/admin/users/:userId`, `/admin/billing`, `/admin/subscriptions`, `/admin/ai-usage`, `/admin/analytics`, `/admin/services`, `/admin/audit-logs`, `/admin/settings` | Admin (`ROLE_ADMIN`) | Dedicated `AdminLayout` console (`AdminRoute` renders 403 Access Denied for non-admins) |
 | `*` | Fallback | `NotFound` |
+
+### Admin Console & Role-Based Routing (`src/features/admin/`, `src/features/billing/`)
+- **Login Redirects:** `Login.tsx`, `OAuthCallback.tsx`, and `PublicRoute` redirect `ROLE_ADMIN` accounts to `/admin` and `ROLE_USER` accounts to `/home`.
+- **Gateway-Only Client:** `adminApi.ts` and `billingApi.ts` communicate exclusively through `apiClient.ts` (`VITE_API_BASE_URL`) using `HttpOnly` cookies and CSRF tokens.
+- **Capabilities:** Overview KPIs & trend charts, user search/filters/block/suspend/role/delete controls with confirmation & audit-reason modals, user detail view, Razorpay billing & CSV export, subscriptions management, AI usage & cost breakdown, platform analytics, microservice health monitor, combined Auth + Billing audit logs, and platform settings / plan quota editor.
 
 ## Technology Stack
 

@@ -13,4 +13,6 @@ public interface ResumeAgentMessageRepository extends JpaRepository<ResumeAgentM
 
     List<ResumeAgentMessage> findAllByConversationIdAndUserIdAndResumeIdOrderByCreatedAtDesc(
             UUID conversationId, UUID userId, UUID resumeId);
+
+    long countByUserId(UUID userId);
 }

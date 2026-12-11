@@ -188,6 +188,17 @@ public class InterviewController {
     }
 
     /**
+     * Cancels an unstarted CREATED interview session and releases its reserved quota.
+     */
+    @PostMapping("/{id}/cancel")
+    public ResponseEntity<Void> cancelSession(@PathVariable UUID id) {
+        UUID userId = identityHelper.requireCurrentUserId();
+        log.info("POST /api/interviews/{}/cancel — user={}", id, userId);
+        lifecycleService.cancelUnstartedSession(id, userId);
+        return ResponseEntity.noContent().build();
+    }
+
+    /**
      * Ends the interview early and triggers final report aggregation.
      */
     @PostMapping("/{id}/end")

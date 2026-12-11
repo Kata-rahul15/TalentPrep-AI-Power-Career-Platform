@@ -3,6 +3,7 @@ package com.talentprep.interview.session;
 import com.talentprep.interview.agent.InterviewAgent;
 import com.talentprep.interview.agent.dto.AgentQuestionResponse;
 import com.talentprep.interview.agent.dto.ConversationTurn;
+import com.talentprep.interview.billing.InterviewAiUsageContext;
 import com.talentprep.interview.coding.entity.CodingProblem;
 import com.talentprep.interview.coding.service.CodingProblemBankService;
 import com.talentprep.interview.context.dto.CandidateContext;
@@ -11,8 +12,10 @@ import com.talentprep.interview.entity.InterviewQuestion;
 import com.talentprep.interview.entity.InterviewRound;
 import com.talentprep.interview.entity.InterviewSession;
 import com.talentprep.interview.entity.enums.QuestionStatus;
+import com.talentprep.interview.entity.enums.RoundType;
 import com.talentprep.interview.repository.InterviewQuestionRepository;
 import com.talentprep.interview.repository.InterviewRoundRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,6 +31,7 @@ public class InterviewQuestionService {
     private final InterviewAgent interviewAgent;
     private final InterviewRoundRepository roundRepository;
     private final CodingProblemBankService problemBankService;
+    private String chatModelName = "qwen/qwen3.8-27b";
 
 
     public InterviewQuestionService(
@@ -41,6 +45,11 @@ public class InterviewQuestionService {
         this.problemBankService = problemBankService;
     }
 
+    @Value("${spring.ai.openai.chat.options.model:qwen/qwen3.8-27b}")
+    public void setChatModelName(String chatModelName) {
+        this.chatModelName = chatModelName;
+    }
+
     @Transactional
     public InterviewQuestionResponse generateQuestion(
             InterviewSession session,
@@ -49,9 +58,24 @@ public class InterviewQuestionService {
             List<ConversationTurn> history,
             int questionOrder) {
 
-        AgentQuestionResponse generated = interviewAgent.askNextQuestion(
-                round.getRoundType(), context, session.getDifficulty(), history,
-                questionOrder, round.getTargetQuestionCount());
+        String opName = round.getRoundType() == RoundType.CODING
+                ? "CODING_QUESTION_GENERATION"
+                : "PRIMARY_QUESTION_GENERATION";
+
+        AgentQuestionResponse generated = InterviewAiUsageContext.supplyWith(
+                session.getUserId(),
+                session.getId(),
+                null,
+                null,
+                null,
+                "AI_INTERVIEW",
+                opName,
+                "GROQ",
+                chatModelName,
+                () -> interviewAgent.askNextQuestion(
+                        round.getRoundType(), context, session.getDifficulty(), history,
+                        questionOrder, round.getTargetQuestionCount())
+        );
 
         InterviewQuestion question = InterviewQuestion.builder()
                 .round(round)
@@ -89,11 +113,36 @@ public class InterviewQuestionService {
             CandidateContext context,
             List<ConversationTurn> history,
             UUID preparedForQuestionId) {
+        return prepareNextMainQuestion(session, round, context, history, preparedForQuestionId, null);
+    }
+
+    @Transactional
+    public InterviewQuestion prepareNextMainQuestion(
+            InterviewSession session,
+            InterviewRound round,
+            CandidateContext context,
+            List<ConversationTurn> history,
+            UUID preparedForQuestionId,
+            UUID preparationTaskId) {
 
         int nextOrder = questionRepository.findAllByRoundIdOrderByQuestionOrderAsc(round.getId()).size() + 1;
-        AgentQuestionResponse generated = interviewAgent.askNextQuestion(
-                round.getRoundType(), context, session.getDifficulty(), history,
-                nextOrder, round.getTargetQuestionCount());
+        String opName = round.getRoundType() == RoundType.CODING
+                ? "CODING_QUESTION_GENERATION"
+                : "NEXT_QUESTION_PREPARATION";
+        AgentQuestionResponse generated = InterviewAiUsageContext.supplyWith(
+                session.getUserId(),
+                session.getId(),
+                null,
+                preparedForQuestionId,
+                preparationTaskId,
+                "AI_INTERVIEW",
+                opName,
+                "GROQ",
+                chatModelName,
+                () -> interviewAgent.askNextQuestion(
+                        round.getRoundType(), context, session.getDifficulty(), history,
+                        nextOrder, round.getTargetQuestionCount())
+        );
 
         // Serialize only the short persistence/sequence allocation phase, not the AI call.
         InterviewRound lockedRound = roundRepository.findByIdForUpdate(round.getId()).orElse(round);

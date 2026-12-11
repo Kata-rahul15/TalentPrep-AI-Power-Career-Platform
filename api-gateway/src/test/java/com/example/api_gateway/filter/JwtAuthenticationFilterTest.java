@@ -202,4 +202,97 @@ class JwtAuthenticationFilterTest {
                    testEmail.equals(passedEmail);
         }));
     }
+
+    @Test
+    void testStripsSpoofedRoleHeaderAndInjectsRoleFromJwt() {
+        String testUserId = UUID.randomUUID().toString();
+        MockServerHttpRequest request = MockServerHttpRequest.get("/api/admin/billing/overview")
+                .cookie(new HttpCookie("AccessToken", "admin.jwt.token"))
+                .header("X-Authenticated-User-Role", "ADMIN")
+                .build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        Jwt jwt = new Jwt(
+                "admin.jwt.token",
+                Instant.now(),
+                Instant.now().plusSeconds(900),
+                Map.of("alg", "HS256"),
+                Map.of("sub", "admin@talentprep.io", "userId", testUserId, "role", "ADMIN")
+        );
+        when(jwtUtil.validateToken("admin.jwt.token")).thenReturn(Mono.just(jwt));
+
+        StepVerifier.create(filter.filter(exchange, filterChain)).verifyComplete();
+
+        verify(filterChain).filter(Mockito.argThat(ex ->
+                "ADMIN".equals(ex.getRequest().getHeaders().getFirst("X-Authenticated-User-Role"))
+                        && testUserId.equals(ex.getRequest().getHeaders().getFirst("X-Authenticated-User-Id"))));
+    }
+
+    @Test
+    void testRazorpayWebhookPathBypassesJwtCookieAndStripsHeaders() {
+        MockServerHttpRequest request = MockServerHttpRequest.post("/api/payments/webhooks/razorpay")
+                .header("X-Authenticated-User-Role", "ADMIN")
+                .header("X-Razorpay-Signature", "sig_123")
+                .build();
+        MockServerWebExchange exchange = MockServerWebExchange.from(request);
+
+        StepVerifier.create(filter.filter(exchange, filterChain)).verifyComplete();
+
+        verify(filterChain).filter(Mockito.argThat(ex ->
+                ex.getRequest().getHeaders().getFirst("X-Authenticated-User-Role") == null
+                        && "sig_123".equals(ex.getRequest().getHeaders().getFirst("X-Razorpay-Signature"))));
+    }
+
+    @Test
+    void testAuthAdminRouteRequiresAdminJwtAndRejectsNormalUserOrUnauthenticated() {
+        // 1. Unauthenticated /api/auth/admin/users must NOT bypass via /api/auth/** public path
+        MockServerHttpRequest unauthReq = MockServerHttpRequest.get("/api/auth/admin/users").build();
+        MockServerWebExchange unauthEx = MockServerWebExchange.from(unauthReq);
+        StepVerifier.create(filter.filter(unauthEx, filterChain)).verifyComplete();
+        assertEquals(HttpStatus.UNAUTHORIZED, unauthEx.getResponse().getStatusCode());
+
+        // 2. Normal USER role -> 403 Forbidden
+        String userId = UUID.randomUUID().toString();
+        MockServerHttpRequest userReq = MockServerHttpRequest.get("/api/auth/admin/users")
+                .cookie(new HttpCookie("AccessToken", "user.jwt.token"))
+                .header("X-Authenticated-User-Role", "ADMIN")
+                .build();
+        MockServerWebExchange userEx = MockServerWebExchange.from(userReq);
+        Jwt userJwt = new Jwt("user.jwt.token", Instant.now(), Instant.now().plusSeconds(900),
+                Map.of("alg", "HS256"), Map.of("sub", "user@mail.com", "userId", userId, "role", "USER"));
+        when(jwtUtil.validateToken("user.jwt.token")).thenReturn(Mono.just(userJwt));
+
+        StepVerifier.create(filter.filter(userEx, filterChain)).verifyComplete();
+        assertEquals(HttpStatus.FORBIDDEN, userEx.getResponse().getStatusCode());
+
+        // 3. Admin role -> passes with injected headers
+        MockServerHttpRequest adminReq = MockServerHttpRequest.get("/api/auth/admin/users")
+                .cookie(new HttpCookie("AccessToken", "admin.jwt.token"))
+                .build();
+        MockServerWebExchange adminEx = MockServerWebExchange.from(adminReq);
+        Jwt adminJwt = new Jwt("admin.jwt.token", Instant.now(), Instant.now().plusSeconds(900),
+                Map.of("alg", "HS256"), Map.of("sub", "admin@mail.com", "userId", userId, "role", "ADMIN"));
+        when(jwtUtil.validateToken("admin.jwt.token")).thenReturn(Mono.just(adminJwt));
+
+        StepVerifier.create(filter.filter(adminEx, filterChain)).verifyComplete();
+        verify(filterChain).filter(Mockito.argThat(ex ->
+                "/api/auth/admin/users".equals(ex.getRequest().getURI().getPath())
+                        && "ADMIN".equals(ex.getRequest().getHeaders().getFirst("X-Authenticated-User-Role"))));
+    }
+
+    @Test
+    void testInternalRoutesBlockedAndInternalHeadersStripped() {
+        MockServerHttpRequest internalAuthReq = MockServerHttpRequest.get("/api/auth/internal/users")
+                .header("X-Internal-Service-Name", "payment-service")
+                .header("X-Internal-Service-Token", "secret")
+                .build();
+        MockServerWebExchange internalAuthEx = MockServerWebExchange.from(internalAuthReq);
+        StepVerifier.create(filter.filter(internalAuthEx, filterChain)).verifyComplete();
+        assertEquals(HttpStatus.FORBIDDEN, internalAuthEx.getResponse().getStatusCode());
+
+        MockServerHttpRequest internalPaymentReq = MockServerHttpRequest.post("/internal/payments/usage").build();
+        MockServerWebExchange internalPaymentEx = MockServerWebExchange.from(internalPaymentReq);
+        StepVerifier.create(filter.filter(internalPaymentEx, filterChain)).verifyComplete();
+        assertEquals(HttpStatus.FORBIDDEN, internalPaymentEx.getResponse().getStatusCode());
+    }
 }

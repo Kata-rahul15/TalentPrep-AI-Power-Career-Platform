@@ -11,6 +11,7 @@ import com.talentprep.interview.exception.UnauthorizedSessionException;
 import com.talentprep.interview.evaluation.ReportGenerationService;
 import com.talentprep.interview.repository.InterviewReportRepository;
 import com.talentprep.interview.repository.InterviewSessionRepository;
+import com.talentprep.interview.usage.EntitlementService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +32,12 @@ public class InterviewSessionLifecycleService {
     private final ReportGenerationService reportGenerationService;
     private final QuestionFlowCoordinator questionFlowCoordinator;
     private final InterviewReportRepository reportRepository;
+    private EntitlementService entitlementService;
+
+    @Autowired(required = false)
+    public void setEntitlementService(EntitlementService entitlementService) {
+        this.entitlementService = entitlementService;
+    }
 
     @Autowired
     public InterviewSessionLifecycleService(InterviewSessionRepository sessionRepository,
@@ -86,6 +93,32 @@ public class InterviewSessionLifecycleService {
                 .timeTakenSeconds(0)
                 .build();
         sessionService.submitAnswer(sessionId, skipped, userId);
+    }
+
+    @Transactional
+    public void cancelUnstartedSession(UUID sessionId, UUID userId) {
+        if (entitlementService != null) {
+            entitlementService.lockUsage(userId);
+        }
+        InterviewSession session = requireOwnedSessionForUpdate(sessionId, userId);
+        if (session.getStatus() == InterviewStatus.CANCELLED) {
+            return;
+        }
+        if (session.getStatus() != InterviewStatus.CREATED) {
+            throw new InvalidSessionStateException("Only unstarted CREATED sessions can be cancelled; current status: " + session.getStatus());
+        }
+        session.setStatus(InterviewStatus.CANCELLED);
+        if (entitlementService != null) {
+            entitlementService.releaseReservation(userId);
+            if (session.getQuotaReservationId() != null) {
+                boolean released = entitlementService.releaseRemoteQuota(
+                        session.getQuotaReservationId(), "Unstarted interview session cancelled");
+                session.setQuotaStatus(released ? "RELEASED" : "RELEASE_PENDING");
+            }
+        }
+        sessionRepository.save(session);
+        log.info("Cancelled unstarted session {} for user {} and released quota reservation {}",
+                sessionId, userId, session.getQuotaReservationId());
     }
 
     @Transactional

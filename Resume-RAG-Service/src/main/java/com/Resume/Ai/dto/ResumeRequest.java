@@ -19,4 +19,6 @@ public class ResumeRequest {
     private String resumeName;
 
     private MultipartFile file;
+
+    private String idempotencyKey;
 }

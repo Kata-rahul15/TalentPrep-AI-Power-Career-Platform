@@ -83,8 +83,9 @@ export default function ResumeProcessingModal() {
 
         console.log('[Modal] Results fetched:', { details, overview, evaluation })
 
-        // Update React Query cache for exact resume ID
+        // Update React Query cache for exact resume ID and authoritative billing quotas
         queryClient.invalidateQueries({ queryKey: resumeKeys.all })
+        queryClient.invalidateQueries({ queryKey: ['billing'] })
         if (details.status === 'fulfilled') {
           queryClient.setQueryData(resumeKeys.details(targetId), details.value)
         }
@@ -152,6 +153,7 @@ export default function ResumeProcessingModal() {
           clearTimeout(pollingTimerRef.current)
           pollingTimerRef.current = null
         }
+        queryClient.invalidateQueries({ queryKey: ['billing'] })
         updateUploadState({
           status: 'failed',
           stage: 'failed',

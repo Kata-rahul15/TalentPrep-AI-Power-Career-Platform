@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useAuth } from '@/core/auth/authService'
+import { useAuth, getDefaultRouteForUser } from '@/core/auth/authService'
 import { TalentPrepIcon } from '@/shared/components/common/TalentPrepLogo'
 
 export default function OAuthCallback() {
@@ -14,7 +14,7 @@ export default function OAuthCallback() {
     if (loading) return
 
     if (user) {
-      navigate('/home', { replace: true })
+      navigate(getDefaultRouteForUser(user), { replace: true })
       return
     }
 
@@ -23,8 +23,8 @@ export default function OAuthCallback() {
 
     const processOAuth = async () => {
       try {
-        await getProfile()
-        navigate('/home', { replace: true })
+        const profile = await getProfile()
+        navigate(getDefaultRouteForUser(profile), { replace: true })
       } catch (err: any) {
         console.error('[OAuthCallback] Failed to fetch profile after OAuth:', err?.message || err)
         navigate('/login', { replace: true })

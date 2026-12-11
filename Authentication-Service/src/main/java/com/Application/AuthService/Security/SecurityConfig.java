@@ -65,9 +65,11 @@ public class SecurityConfig {
                                 "/api/auth/reset-password",
                                 "/api/auth/forgot-password",
                                 "/api/auth/oauth2/**",
-                                "/api/auth/login/oauth2/**"
+                                "/api/auth/login/oauth2/**",
+                                "/api/auth/internal/**"
                         ).permitAll()
 
+                        .requestMatchers("/api/auth/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/auth/profile").authenticated()
 
                         .anyRequest().authenticated()

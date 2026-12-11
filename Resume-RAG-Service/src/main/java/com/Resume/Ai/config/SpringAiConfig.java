@@ -1,5 +1,8 @@
 package com.Resume.Ai.config;
 
+import com.Resume.Ai.billing.AiUsageCaptureAdvisor;
+import com.Resume.Ai.billing.AiUsageOutboxService;
+import com.Resume.Ai.billing.MeteredEmbeddingModel;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -23,8 +26,9 @@ public class SpringAiConfig {
     @Bean
     @Primary
     public ChatClient chatClient(
-            @Qualifier("openAiChatModel") ChatModel chatModel) {
-        return ChatClient.builder(chatModel).build();
+            @Qualifier("openAiChatModel") ChatModel chatModel,
+            AiUsageCaptureAdvisor usageAdvisor) {
+        return ChatClient.builder(chatModel).defaultAdvisors(usageAdvisor).build();
     }
 
     @Bean(name = "resumeAnalysisChatClient")
@@ -33,7 +37,8 @@ public class SpringAiConfig {
             @Value("${talentprep.ai.resume.api-key:${GROQ_API_KEY:}}") String apiKey,
             @Value("${talentprep.ai.resume.model:openai/gpt-oss-120b}") String model,
             @Value("${talentprep.ai.resume.temperature:0.1}") Double temperature,
-            @Value("${talentprep.ai.resume.max-tokens:4096}") Integer maxTokens) {
+            @Value("${talentprep.ai.resume.max-tokens:4096}") Integer maxTokens,
+            AiUsageCaptureAdvisor usageAdvisor) {
 
         if (apiKey == null || apiKey.isBlank()) {
             throw new IllegalStateException(
@@ -54,14 +59,16 @@ public class SpringAiConfig {
                 .options(options)
                 .build();
 
-        return ChatClient.builder(resumeModel).build();
+        return ChatClient.builder(resumeModel).defaultAdvisors(usageAdvisor).build();
     }
 
-    /** Gemini embedding model remains the single vector/embedding provider. */
+    /** Gemini embedding model remains the single vector/embedding provider, wrapped with usage capture. */
     @Bean
     @Primary
     public EmbeddingModel embeddingModel(
-            @Qualifier("googleGenAiTextEmbedding") EmbeddingModel embeddingModel) {
-        return embeddingModel;
+            @Qualifier("googleGenAiTextEmbedding") EmbeddingModel embeddingModel,
+            AiUsageOutboxService outboxService,
+            @Value("${spring.ai.google.genai.embedding.text.options.model:gemini-embedding-001}") String embeddingModelName) {
+        return new MeteredEmbeddingModel(embeddingModel, outboxService, "GOOGLE", embeddingModelName);
     }
 }

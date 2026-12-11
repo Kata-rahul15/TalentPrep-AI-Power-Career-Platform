@@ -129,8 +129,14 @@ It runs on port `8082` behind the [API Gateway](../api-gateway/README.md), which
 - Browser requests are authenticated by the API Gateway.
 - Authenticated user identity is propagated through gateway-injected headers.
 - Controllers enforce ownership of resumes and job descriptions.
-- Internal Interview Service requests are authenticated using a dedicated service token.
-- Internal service authentication uses constant-time token comparison.
+- **Internal Interview Service requests are authenticated using a dedicated service token.**
+- **Internal service authentication uses constant-time token comparison.**
+
+### AI Usage Metering & Cost Calculation
+
+- **`AiUsageCaptureAdvisor` & `MeteredEmbeddingModel`:** Captures provider-reported token usage (`inputTokens`, `outputTokens`, `cachedInputTokens`, `otherTokens`, `totalTokens`), request duration, and `metadataSource` across Resume Analysis/ATS, RAG Q&A, AI Career Agent, Job Matching, and Google Gemini embedding calls.
+- **`AiCostCalculationService`:** Business service inside `Resume-RAG-Service` (not a separate microservice) that resolves configurable model pricing (`talentprep.ai.pricing.*`), computes `BigDecimal` costs without double-counting cached tokens, marks missing pricing/metadata `UNPRICED`, and persists calculated usage to `resume_ai_usage_outbox`.
+- **`AiUsageOutboxService`:** Schedules post-commit cost calculation and delivers calculated usage batches asynchronously to `Payment-Service` (`POST /internal/payments/usage/batch`) with exponential backoff retries.
 
 ## AI and Data Processing Pipeline
 

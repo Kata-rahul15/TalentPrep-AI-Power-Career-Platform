@@ -11,5 +11,11 @@ import java.util.UUID;
 public interface InterviewReportRepository extends JpaRepository<InterviewReport, UUID> {
 
     Optional<InterviewReport> findBySessionId(UUID sessionId);
+
+    @org.springframework.data.jpa.repository.Query("SELECT AVG(r.overallScore) FROM InterviewReport r")
+    Double findAverageOverallScore();
+
+    @org.springframework.data.jpa.repository.Query("SELECT AVG(r.overallScore) FROM InterviewReport r WHERE r.session.userId = :userId")
+    Double findAverageOverallScoreByUserId(@org.springframework.data.repository.query.Param("userId") UUID userId);
 }
 

@@ -10,6 +10,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
@@ -33,12 +34,14 @@ public class ResumeBuilderController {
     }
 
     @PostMapping("/builder")
+    @Transactional
     public ResponseEntity<BuilderResponse> createBuilder(
             @RequestHeader(name = AUTH_USER_ID_HEADER, required = false) UUID authenticated,
             @RequestHeader(name = FALLBACK_USER_ID_HEADER, required = false) UUID fallback,
             @RequestBody(required = false) JsonNode content) {
         UUID userId = resolveUserId(authenticated, fallback);
         JsonNode safeContent = normalizeContent(content);
+        resumes.deactivateActiveResumes(userId);
 
         Resume resume = Resume.builder()
                 .userId(userId)

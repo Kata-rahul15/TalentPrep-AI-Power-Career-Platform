@@ -5,6 +5,7 @@ import com.Resume.Ai.agent.api.ResumeAgentChatResponse;
 import com.Resume.Ai.agent.domain.ResumeAgentMessage;
 import com.Resume.Ai.agent.domain.ResumeAgentMessageRepository;
 import com.Resume.Ai.agent.tools.ResumeAgentTools;
+import com.Resume.Ai.billing.AiUsageContext;
 import com.Resume.Ai.profile.ResumeProfileService;
 import com.Resume.Ai.rag.ResumeKnowledgeService;
 import com.Resume.Ai.jobsearch.JobSearchService;
@@ -47,6 +48,7 @@ public class ResumeAgentService {
     private final ResumeKnowledgeService knowledge;
     private final ObjectMapper mapper;
     private final JobSearchService jobSearchService;
+    private String chatModelName = "qwen/qwen3.8-27b";
 
     public ResumeAgentService(ChatClient chatClient, ResumeAgentMessageRepository messages,
                               ResumeProfileService profiles, ResumeKnowledgeService knowledge,
@@ -57,6 +59,11 @@ public class ResumeAgentService {
         this.knowledge = knowledge;
         this.mapper = mapper;
         this.jobSearchService = jobSearchService;
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${spring.ai.openai.chat.options.model:qwen/qwen3.8-27b}")
+    public void setChatModelName(String chatModelName) {
+        this.chatModelName = chatModelName;
     }
 
     public ResumeAgentChatResponse chat(UUID userId, UUID resumeId, ResumeAgentChatRequest request) {
@@ -76,12 +83,20 @@ public class ResumeAgentService {
         extraBody.put("include_reasoning", false);
 
 
-        String reply = chatClient.prompt()
-                .system(SYSTEM_PROMPT)
-                .user(text)
-                .tools(scopedTools)
-                .call()
-                .content();
+        String reply = AiUsageContext.supplyWith(
+                userId,
+                "AI_CAREER_AGENT",
+                "CAREER_AGENT_CHAT",
+                resumeId,
+                "GROQ",
+                chatModelName,
+                () -> chatClient.prompt()
+                        .system(SYSTEM_PROMPT)
+                        .user(text)
+                        .tools(scopedTools)
+                        .call()
+                        .content()
+        );
         if (reply == null || reply.isBlank()) reply = "I couldn't produce a useful response. Please try a more specific request.";
 
         save(conversationId, userId, resumeId, "user", text);

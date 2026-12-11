@@ -205,13 +205,15 @@ flowchart TB
 
     Gateway["API Gateway<br/>Spring Cloud Gateway WebFlux<br/>Routing · Security · CSRF · Readiness"]
 
-    Auth["Authentication-Service<br/>JWT · OAuth2 · OTP · RBAC"]
-    Resume["Resume-RAG-Service<br/>Resume AI · RAG · Jobs · Career Agent"]
-    Interview["Interview-Service<br/>AI Interviews · STOMP · Coding"]
+    Auth["Authentication-Service<br/>JWT · OAuth2 · OTP · RBAC · Usage View"]
+    Resume["Resume-RAG-Service<br/>Resume AI · RAG · Jobs · AiCostCalculationService"]
+    Interview["Interview-Service<br/>AI Interviews · STOMP · Coding · AiCostCalculationService"]
+    Payment["Payment-Service<br/>Razorpay · Subscriptions · Quotas · UsageJobSchedulingService"]
 
     AuthDB[("Authentication Database")]
     ResumeDB[("PostgreSQL + pgvector")]
     InterviewDB[("Interview Database")]
+    PaymentDB[("Payment Database")]
     Redis[("Redis<br/>Revocation · OTP · Job Cache")]
 
     Groq["Groq Cloud<br/>LLM Inference"]
@@ -219,6 +221,7 @@ flowchart TB
     SerpApi["SerpApi<br/>Google Jobs"]
     Brevo["Brevo<br/>Email API"]
     Compiler["OnlineCompiler.io<br/>Code Execution"]
+    Razorpay["Razorpay<br/>Payments & Webhooks"]
     Storage["Supabase Storage<br/>Resume Files"]
 
     Client -->|"HTTPS REST"| Gateway
@@ -227,6 +230,7 @@ flowchart TB
     Gateway --> Auth
     Gateway --> Resume
     Gateway --> Interview
+    Gateway --> Payment
     Gateway -.->|"Token revocation checks"| Redis
 
     Auth --> AuthDB
@@ -239,11 +243,17 @@ flowchart TB
     Resume --> Gemini
     Resume --> SerpApi
     Resume --> Storage
+    Resume -->|"Internal Usage & Quota"| Payment
 
     Interview --> InterviewDB
     Interview --> Groq
     Interview --> Compiler
     Interview -->|"OpenFeign"| Resume
+    Interview -->|"Internal Usage & Quota"| Payment
+
+    Payment --> PaymentDB
+    Payment --> Razorpay
+    Payment -->|"Internal Entitlement & Usage Sync"| Auth
 ```
 
 ### Service Responsibilities
@@ -255,6 +265,7 @@ flowchart TB
 | **Authentication-Service** | Handles registration, OTP verification, password recovery, OAuth2, JWT issuance, refresh-token rotation, and role-based access control. |
 | **Resume-RAG-Service** | Handles resume parsing, AI analysis, ATS evaluation, vector-based retrieval, Career Agent tools, resume building, job discovery, and resume-to-job matching. |
 | **Interview-Service** | Manages interview sessions, AI question generation, answer evaluation, asynchronous processing, real-time STOMP communication, and coding assessments. |
+| **Payment-Service** | Manages Razorpay Orders/webhooks, 30-day subscription plans (`FREE`, `PRO`, `PRO_PLUS`), monthly feature quotas, AI token usage ingestion, internal cost accounting, and scheduled reconciliation jobs. |
 | **Redis** | Supports access-token revocation, OTP storage, and job-search caching. |
 | **PostgreSQL + pgvector** | Stores structured resume information and vector embeddings for semantic retrieval. |
 
@@ -275,6 +286,27 @@ REST APIs handle interview session operations, while STOMP over WebSocket suppor
 **AI and External Integrations**
 
 Each service integrates with the external systems required for its responsibilities, keeping AI inference, embeddings, job search, email delivery, and code execution separate from the gateway.
+
+### AI Token Usage, Cost Calculation & Billing Architecture
+
+No new microservices were introduced:
+- **`AiCostCalculationService`** is an internal business service inside **Resume-RAG-Service** and **Interview-Service**.
+- **`UsageJobSchedulingService`** is an internal business service inside **Payment-Service**.
+- **Authentication-Service** owns user identity, roles, and synced entitlement/usage views via authenticated internal endpoints.
+
+For complete Mermaid diagrams covering end-to-end AI usage flow, Resume/Interview cost calculation, Payment usage persistence, batch scheduling and processing, Auth integration, and failure/retry recovery, see [AI Usage & Cost Accounting](Payment-Service/docs/AI_USAGE_AND_COST_ACCOUNTING.md).
+
+```mermaid
+flowchart LR
+    Resume["Resume-RAG-Service<br/>AiUsageCaptureAdvisor + MeteredEmbeddingModel<br/>→ AiCostCalculationService → resume_ai_usage_outbox"]
+    Interview["Interview-Service<br/>InterviewAiUsageCaptureAdvisor<br/>→ AiCostCalculationService → interview_ai_usage_outbox"]
+    Payment["Payment-Service<br/>UsageJobSchedulingService<br/>→ usage_batches → ai_cost_ledger → outbox_events"]
+    Auth["Authentication-Service<br/>/api/auth/internal/entitlements/sync<br/>/api/auth/internal/usage/sync"]
+
+    Resume -->|"POST /internal/payments/usage/batch"| Payment
+    Interview -->|"POST /internal/payments/usage/batch"| Payment
+    Payment -->|"Authenticated Outbox Sync"| Auth
+```
 
 ---
 
@@ -322,6 +354,11 @@ TalentPrep-microservices/
 │   ├── Dockerfile
 │   └── README.md
 │
+├── Payment-Service/
+│   ├── src/
+│   ├── Dockerfile
+│   └── README.md
+│
 ├── frontend/
 │   ├── src/
 │   ├── public/
@@ -355,10 +392,11 @@ Each service has its own README containing implementation details, API reference
 | Service | Main Responsibility | Documentation |
 |---|---|---|
 | API Gateway | Routing, security, CSRF, WebSockets, and readiness monitoring | [API Gateway README](api-gateway/README.md) |
-| Authentication-Service | Authentication, OAuth2, OTP, JWT, and RBAC | [Authentication README](Authentication-Service/README.md) |
+| Authentication-Service | Authentication, OAuth2, OTP, JWT, RBAC, and Admin User Management | [Authentication README](Authentication-Service/README.md) |
 | Resume-RAG-Service | Resume intelligence, RAG, Career Agent, job search, and builder | [Resume Service README](Resume-RAG-Service/README.md) |
 | Interview-Service | AI interviews, STOMP communication, async evaluation, and coding | [Interview Service README](interview-service/README.md) |
-| Frontend | React application, resume tools, jobs, Career Agent, and interview UI | [Frontend README](frontend/README.md) |
+| Payment-Service | Razorpay billing, subscriptions, quotas, AI cost accounting, and admin analytics | [Payment Service README](Payment-Service/README.md) |
+| Frontend | React application, admin dashboard, resume tools, jobs, Career Agent, and interview UI | [Frontend README](frontend/README.md) |
 
 ---
 
@@ -410,6 +448,7 @@ The default local service ports are:
 | Authentication-Service | `8081` |
 | Resume-RAG-Service | `8082` |
 | Interview-Service | `8083` |
+| Payment-Service | `8084` |
 | API Gateway | `8080` |
 
 Start each service using its own Maven Wrapper:

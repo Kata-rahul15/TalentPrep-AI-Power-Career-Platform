@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { getErrorMessage } from '@/core/api/apiClient'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Briefcase,
@@ -644,17 +645,19 @@ export default function JobMatch() {
         </AnimatePresence>
       </div>
 
-      {/* Status polling error */}
-      {jobMatchStatusQuery.isError && (
+      {/* Status / mutation error */}
+      {(jobMatchMutation.isError || jobMatchStatusQuery.isError) && (
         <div className="p-3 bg-danger/5 border border-danger/20 rounded-lg">
           <div className="flex items-start gap-2.5">
             <AlertCircle className="w-3.5 h-3.5 text-danger mt-0.5 flex-shrink-0" />
             <div>
               <p className="text-xs font-semibold text-danger">
-                Unable to retrieve match status
+                {jobMatchMutation.isError ? 'Unable to start job match' : 'Unable to retrieve match status'}
               </p>
               <p className="text-[11px] text-muted-foreground mt-0.5">
-                The match may still be processing. Please try refreshing the page.
+                {jobMatchMutation.isError
+                  ? getErrorMessage(jobMatchMutation.error)
+                  : 'The match may still be processing. Please try refreshing the page.'}
               </p>
             </div>
           </div>

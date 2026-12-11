@@ -57,6 +57,12 @@ public class InterviewSession {
     @Column(name = "target_role")
     private String targetRole;
 
+    @Column(name = "quota_reservation_id")
+    private UUID quotaReservationId;
+
+    @Column(name = "quota_status", length = 30)
+    private String quotaStatus;
+
     @Column(name = "target_job_description", columnDefinition = "TEXT")
     private String targetJobDescription;
 

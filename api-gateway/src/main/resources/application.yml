@@ -32,6 +32,26 @@ spring:
               uri: ${INTERVIEW_WEBSOCKET_URL:ws://localhost:8083}
               predicates:
                 - Path=/ws/interviews,/ws/interviews/**
+
+            - id: payment-service-payments
+              uri: ${PAYMENT_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/api/payments,/api/payments/**
+
+            - id: payment-service-subscriptions
+              uri: ${PAYMENT_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/api/subscriptions,/api/subscriptions/**
+
+            - id: payment-service-billing
+              uri: ${PAYMENT_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/api/billing,/api/billing/**
+
+            - id: payment-service-admin-billing
+              uri: ${PAYMENT_SERVICE_URL:http://localhost:8084}
+              predicates:
+                - Path=/api/admin/billing,/api/admin/billing/**
   data:
     redis:
       host: ${redis_host:localhost}
@@ -49,10 +69,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,gateway
-  endpoint:
-    gateway:
-      access: unrestricted
+        include: health,info
 
 logging:
   level:

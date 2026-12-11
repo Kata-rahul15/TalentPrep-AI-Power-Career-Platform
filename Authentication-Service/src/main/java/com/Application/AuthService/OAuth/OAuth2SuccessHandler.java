@@ -1,5 +1,6 @@
 package com.Application.AuthService.OAuth;
 
+import com.Application.AuthService.Entity.AccountStatus;
 import com.Application.AuthService.Entity.RefreshToken;
 import com.Application.AuthService.Entity.Role;
 import com.Application.AuthService.Entity.UserEntity;
@@ -17,16 +18,16 @@ import org.springframework.http.ResponseCookie;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
-import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
 import org.springframework.web.client.RestClient;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.stereotype.Component;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 
 @Slf4j
@@ -36,6 +37,9 @@ public class OAuth2SuccessHandler implements AuthenticationSuccessHandler {
 
     @Value("${app.url-redirect}")
     private String redirectUrl;
+
+    @Value("${app.url-frontend:http://localhost:5173}")
+    private String frontendUrl;
 
     @Value("${auth.cookies.secure:true}")
     private boolean cookieSecure;
@@ -71,7 +75,6 @@ public class OAuth2SuccessHandler implements AuthenticationSuccessHandler {
 
         String email = userInfo.getEmail();
         String name = userInfo.getName();
-        System.out.println(name);
 
         if ("github".equals(registrationId) && email == null) {
 
@@ -112,13 +115,21 @@ public class OAuth2SuccessHandler implements AuthenticationSuccessHandler {
                     .email(email)
                     .username(name)
                     .role(Role.ROLE_USER)
+                    .status(AccountStatus.ACTIVE)
                     .provider(userInfo.getProvider())
                     .isAccountVerified(true)
+                    .planCode("FREE")
+                    .lastLoginAt(Timestamp.from(Instant.now()))
                     .build();
 
             userRepository.save(user);
 
         } else {
+            if (user.effectiveStatus() != AccountStatus.ACTIVE) {
+                log.warn("Blocked/suspended user attempted OAuth2 login: userId={}", user.getUserId());
+                response.sendRedirect(frontendUrl + "/login?error=account_restricted");
+                return;
+            }
 
             // Update the existing user's OAuth name
             if (name != null && !name.isBlank()) {
@@ -127,6 +138,7 @@ public class OAuth2SuccessHandler implements AuthenticationSuccessHandler {
 
             // Update the provider to the provider used for the current login
             user.setProvider(userInfo.getProvider());
+            user.setLastLoginAt(Timestamp.from(Instant.now()));
 
             userRepository.save(user);
         }

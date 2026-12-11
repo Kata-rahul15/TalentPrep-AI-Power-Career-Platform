@@ -46,9 +46,10 @@ public class SecurityConfig {
             if (method == null || CSRF_SAFE_METHODS.contains(method)) {
                 return ServerWebExchangeMatcher.MatchResult.notMatch();
             }
-            // Exempt only the exact idempotent wake-up endpoint; all other state-changing endpoints require CSRF.
+            // Exempt idempotent wakeup and provider-signed webhook endpoints from CSRF.
             String path = exchange.getRequest().getPath().value();
-            if (HttpMethod.POST.equals(method) && "/api/system/wakeup".equals(path)) {
+            if (HttpMethod.POST.equals(method) && ("/api/system/wakeup".equals(path)
+                    || path.startsWith("/api/payments/webhooks/"))) {
                 return ServerWebExchangeMatcher.MatchResult.notMatch();
             }
             return ServerWebExchangeMatcher.MatchResult.match();
@@ -73,7 +74,7 @@ public class SecurityConfig {
                                 "/health",
                                 "/health/ready",
                                 "/actuator/health",
-                                "/actuator/**"
+                                "/actuator/health/**"
                         )
                         .permitAll()
                         .anyExchange().permitAll()

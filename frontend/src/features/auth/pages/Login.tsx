@@ -7,7 +7,7 @@ import PasswordField from '@/features/auth/components/PasswordField'
 import SocialLoginButtons from '@/features/auth/components/SocialLoginButtons'
 import ValidationMessage from '@/features/auth/components/ValidationMessage'
 import axios from 'axios'
-import { useAuth, getErrorMessage, resendOtp } from '@/core/auth/authService'
+import { useAuth, getErrorMessage, resendOtp, getDefaultRouteForUser } from '@/core/auth/authService'
 
 export default function Login() {
   const navigate = useNavigate()
@@ -106,8 +106,8 @@ export default function Login() {
     abortControllerRef.current = controller
 
     try {
-      await login({ type: 'local', email, password, signal: controller.signal })
-      navigate('/home')
+      const loggedInProfile = await login({ type: 'local', email, password, signal: controller.signal })
+      navigate(getDefaultRouteForUser(loggedInProfile || undefined), { replace: true })
     } catch (error: any) {
       if (axios.isCancel(error)) return
 

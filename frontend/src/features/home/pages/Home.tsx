@@ -7,7 +7,9 @@ import {
   Video,
   CheckCircle2,
 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '@/core/auth/authService'
+import { billingApi } from '@/features/billing/services/billingApi'
 import { useResume, useResumeEvaluation } from '@/features/resume/hooks/useResume'
 import { useInterviewSetup } from '@/features/interview/hooks/useInterview'
 
@@ -16,7 +18,13 @@ export default function Home() {
   const { user } = useAuth()
   const { data: resume } = useResume()
   const { data: evaluation } = useResumeEvaluation(resume?.id, resume?.status === 'ready')
-  const { data: setupData } = useInterviewSetup(resume?.id, Boolean(resume?.id))
+  const { data: setupData } = useInterviewSetup(resume?.id, true)
+  const { data: billingOverview } = useQuery({
+    queryKey: ['billing', 'overview'],
+    queryFn: billingApi.getOverview,
+  })
+  const resumeQuota = billingOverview?.quotas?.find((q) => q.featureKey === 'RESUME_UPLOAD')
+  const interviewQuota = billingOverview?.quotas?.find((q) => q.featureKey === 'INTERVIEW_SESSION')
 
   const displayName = React.useMemo(() => {
     if (!user?.username) return 'there'
@@ -117,6 +125,14 @@ export default function Home() {
                   </p>
                 </div>
               )}
+              {resumeQuota && (
+                <div className="flex items-center justify-between pt-1.5 border-t border-[#E5E0D5]/70 dark:border-[#232621]">
+                  <span className="text-[#383B36] dark:text-[#BDB9AF]">Monthly Quota ({billingOverview?.planCode || 'FREE'})</span>
+                  <span className="font-mono font-bold text-[#080908] dark:text-[#CDF22B] tabular-nums">
+                    {resumeQuota.remaining} / {resumeQuota.limit} left
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -169,12 +185,14 @@ export default function Home() {
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-[#383B36] dark:text-[#BDB9AF]">Session Status</span>
-                <span className="font-mono text-[#080908] dark:text-[#CDF22B] font-bold">
-                  {setupData?.availableSessionsRemaining !== undefined
-                    ? setupData.unlimitedAccess
-                      ? 'Unlimited access'
-                      : `${setupData.availableSessionsRemaining} sessions available`
-                    : 'Ready to start'}
+                <span className="font-mono text-[#080908] dark:text-[#CDF22B] font-bold tabular-nums">
+                  {interviewQuota
+                    ? `${interviewQuota.remaining} / ${interviewQuota.limit} left`
+                    : setupData?.availableSessionsRemaining !== undefined
+                      ? setupData.unlimitedAccess
+                        ? 'Unlimited access'
+                        : `${setupData.availableSessionsRemaining} sessions available`
+                      : 'Ready to start'}
                 </span>
               </div>
             </div>

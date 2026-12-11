@@ -48,6 +48,15 @@ public class Resume {
 
     private Boolean active;
 
+    @Column(name = "quota_reservation_id")
+    private UUID quotaReservationId;
+
+    @Column(name = "quota_status", length = 30)
+    private String quotaStatus;
+
+    @Column(name = "idempotency_key", length = 150)
+    private String idempotencyKey;
+
     @OneToOne(mappedBy = "resume", cascade = CascadeType.ALL, orphanRemoval = true)
     private ResumeSection resumeSection;
 

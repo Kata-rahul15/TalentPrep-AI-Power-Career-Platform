@@ -144,6 +144,26 @@ All authentication endpoints are exposed through the API Gateway under `/api/aut
 | GET | `/api/auth/whoami` | Optional | Inspect authentication principal information |
 | GET | `/api/auth/oauth2/authorization/{provider}` | Public | Initiate Google or GitHub OAuth2 login |
 
+**Admin RBAC & User Management Endpoints (`/api/auth/admin/**`, requires `ROLE_ADMIN` + Gateway admin check)**
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/auth/admin/overview` | User counts (`total`, `active`, `blocked`, `suspended`, `deleted`), registration trends, and plan distribution |
+| GET | `/api/auth/admin/users` | Paginated, searchable, filterable, and sortable user directory |
+| GET | `/api/auth/admin/users/{userId}` | Individual user profile, status, role, and auth audit logs |
+| PATCH | `/api/auth/admin/users/{userId}/status` | `BLOCK`, `UNBLOCK`, `SUSPEND`, `REACTIVATE`, `REVOKE_SESSIONS`, or `RESTORE` with Redis revocation sync |
+| PATCH | `/api/auth/admin/users/{userId}/roles` | Grant/revoke `ROLE_ADMIN` or `ROLE_USER` with self-action and last-admin protection |
+| DELETE | `/api/auth/admin/users/{userId}` | Controlled soft-delete (`status = DELETED`) preserving billing/usage foreign references |
+| GET | `/api/auth/admin/audit-logs` | Immutable administrative RBAC & account status audit log |
+
+**Internal Service Endpoints (`/api/auth/internal/**`, authenticated via `X-Internal-Service-Name` + `X-Internal-Service-Token`)**
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/api/auth/internal/entitlements/sync` | Idempotent subscription entitlement sync (`auth_entitlement_events`) from `Payment-Service` |
+| POST | `/api/auth/internal/usage/sync` | Idempotent AI usage delta sync (`auth_usage_sync_events`) updating `tbl_users` usage counters without double-counting |
+| GET | `/api/auth/internal/users` | Read-only user directory search including entitlement & synced AI usage fields |
+
 **Role and permission endpoints**
 
 | Method | Endpoint | Required Authority | Description |
@@ -256,6 +276,17 @@ The service uses environment-based configuration to manage database connectivity
 | `Url_frontend` | Frontend origin used for cancelled OAuth2 login redirection |
 | `AUTH_COOKIE_SECURE` | Controls the Secure attribute on authentication cookies |
 | `AUTH_COOKIE_SAME_SITE` | Configures the SameSite cookie attribute |
+| `ADMIN_BOOTSTRAP_ENABLED` | Enables idempotent initial `ROLE_ADMIN` provisioning on startup (default `true`) |
+| `ADMIN_BOOTSTRAP_EMAIL` | Initial administrator email (default `admin123@mail.com` in non-prod; must be explicitly set in `prod`) |
+| `ADMIN_BOOTSTRAP_PASSWORD` | Initial administrator password hashed via BCrypt on first creation (must be strong & explicit in `prod`) |
+| `ADMIN_BOOTSTRAP_USERNAME` | Display name for the bootstrap administrator account |
+| `AUTH_INTERNAL_SERVICE_TOKEN` | Shared constant-time internal token for `Payment-Service` ↔ `Authentication-Service` calls |
+
+**Admin Bootstrap & Security Guarantees:**
+- The bootstrap initializer creates the admin account only if it does not exist, stores a BCrypt hash, and never resets passwords on restart.
+- In `prod` / `production` profiles, startup rejects default/weak bootstrap passwords if no active `ROLE_ADMIN` exists.
+- Administrators cannot block, suspend, soft-delete, or demote their own account or remove the last active `ROLE_ADMIN`.
+- Blocking/suspending a user immediately revokes DB refresh tokens and writes `user:blocked:{userId}` / `user:revoked_after:{userId}` in Redis so active access tokens are rejected at both the API Gateway and Authentication-Service.
 
 **Cookie configuration:**
 

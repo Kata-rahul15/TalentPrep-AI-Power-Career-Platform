@@ -34,6 +34,7 @@ Thumbs.db
 /Resume-RAG-Service/docs/
 /docs/
 /interview-service/docs/
+/Payments-Service/docs/
 
 # Ignore zip archives
 *.zip

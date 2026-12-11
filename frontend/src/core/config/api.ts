@@ -24,5 +24,8 @@ export const API = {
   AUTH_BASE_URL: `${getGatewayUrl()}/api/auth`,
   RESUME_BASE_URL: `${getGatewayUrl()}/api/resumes`,
   INTERVIEW_BASE_URL: `${getGatewayUrl()}/api/interviews`,
+  PAYMENTS_BASE_URL: `${getGatewayUrl()}/api/payments`,
+  BILLING_BASE_URL: `${getGatewayUrl()}/api/billing`,
+  ADMIN_BILLING_BASE_URL: `${getGatewayUrl()}/api/admin/billing`,
   INTERVIEW_WS_URL: getInterviewWsUrl(),
 } as const

@@ -64,3 +64,12 @@ auth:
   cookies:
     secure: ${AUTH_COOKIE_SECURE:true}
     same-site: ${AUTH_COOKIE_SAME_SITE:None}
+  admin-bootstrap:
+    enabled: ${ADMIN_BOOTSTRAP_ENABLED:true}
+    email: ${ADMIN_BOOTSTRAP_EMAIL:admin123@mail.com}
+    password: ${ADMIN_BOOTSTRAP_PASSWORD:admin123}
+    username: ${ADMIN_BOOTSTRAP_USERNAME:Platform Admin}
+
+security:
+  internal-services:
+    payment-token: ${AUTH_INTERNAL_SERVICE_TOKEN:}

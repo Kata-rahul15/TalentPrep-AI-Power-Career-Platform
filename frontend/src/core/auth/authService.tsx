@@ -17,7 +17,24 @@ export interface UserProfile {
   userId?: string | number | null
   email: string
   role?: string | null
+  roles?: string[]
+  status?: string | null
+  planCode?: string | null
   isAccountVerified?: boolean | null
+  lastLoginAt?: string | null
+  createdAt?: string | null
+}
+
+export function isAdminUser(user: UserProfile | null | undefined): boolean {
+  if (!user) return false
+  if (Array.isArray(user.roles) && user.roles.some((r) => r.toUpperCase().includes('ADMIN'))) {
+    return true
+  }
+  return Boolean(user.role?.toUpperCase().includes('ADMIN'))
+}
+
+export function getDefaultRouteForUser(user: UserProfile | null | undefined): string {
+  return isAdminUser(user) ? '/admin' : '/home'
 }
 
 export type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'service_unavailable'
@@ -93,15 +110,27 @@ function normalizeProfileResponse(
   data: any,
   fallback?: Partial<UserProfile>
 ): UserProfile {
+  const rawRole = data?.role ?? fallback?.role ?? null
+  const normalizedRoles: string[] = Array.isArray(data?.roles)
+    ? data.roles.map((r: unknown) => String(r))
+    : rawRole
+      ? [String(rawRole).startsWith('ROLE_') ? String(rawRole) : `ROLE_${String(rawRole).toUpperCase()}`]
+      : []
+
   return {
     username: data?.username || fallback?.username || '',
     userId: data?.userId ?? fallback?.userId ?? null,
     email: data?.email || fallback?.email || '',
-    role: data?.role ?? fallback?.role ?? null,
+    role: rawRole,
+    roles: normalizedRoles,
+    status: data?.status ?? fallback?.status ?? 'ACTIVE',
+    planCode: data?.planCode ?? fallback?.planCode ?? 'FREE',
     isAccountVerified:
       data?.isAccountVerified !== undefined && data?.isAccountVerified !== null
         ? data.isAccountVerified
         : fallback?.isAccountVerified ?? true,
+    lastLoginAt: data?.lastLoginAt ?? fallback?.lastLoginAt ?? null,
+    createdAt: data?.createdAt ?? fallback?.createdAt ?? null,
   }
 }
 

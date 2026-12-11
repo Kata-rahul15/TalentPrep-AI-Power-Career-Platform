@@ -22,6 +22,7 @@ import { useResumeContext } from '@/features/resume/context/ResumeContext'
 import { useResume, useResumeDetails, useResumeChat, useJobMatch, useJobMatchStatus } from '@/features/resume/hooks/useResume'
 import { ScoreRingContainer } from '@/features/resume/components/ScoreRing'
 import { resumeApi } from '@/features/resume/services/resumeApi'
+import { getErrorMessage } from '@/core/api/apiClient'
 import { cn } from '@/shared/utils/utils'
 
 type AgentTab = 'chat' | 'find_jobs' | 'match_jd'
@@ -549,7 +550,7 @@ function FindMatchingJobsWorkflow() {
       } catch (err: unknown) {
         console.error('[AgentJobSearch] Failed:', err)
         if (!cancelled) {
-          setError((err as { response?: { data?: { message?: string } }; message?: string })?.response?.data?.message || (err as { message?: string })?.message || 'Failed to search matching jobs.')
+          setError(getErrorMessage(err) || 'Failed to search matching jobs.')
           setStage('complete')
         }
       }
@@ -799,6 +800,18 @@ function MatchJobDescriptionWorkflow({ initialJdText }: { initialJdText?: string
             <div className="h-3.5 w-4/5 bg-secondary-bg rounded animate-pulse" />
             <div className="h-3.5 w-3/5 bg-secondary-bg rounded animate-pulse" />
           </div>
+        </div>
+      )}
+
+      {/* Error State */}
+      {(jobMatchMutation.isError || status === 'FAILED' || jobMatchStatusQuery.isError) && (
+        <div className="p-3.5 bg-danger/5 border border-danger/20 rounded-xl text-xs text-danger">
+          <p className="font-semibold">Unable to complete job match</p>
+          <p className="text-[11px] text-muted-foreground mt-0.5">
+            {jobMatchMutation.isError
+              ? getErrorMessage(jobMatchMutation.error)
+              : jobMatchStatusQuery.data?.errorMessage || 'An error occurred while analyzing the job match.'}
+          </p>
         </div>
       )}
 

@@ -1,10 +1,11 @@
 import { Zap, AlertTriangle, CheckCircle2 } from 'lucide-react'
-import type { PlanType } from '../types/interview.types'
+import { useNavigate } from 'react-router-dom'
 import { cn } from '@/shared/utils/utils'
 
 interface QuotaCardProps {
-  planType?: PlanType
+  planType?: string
   remainingSessions?: number
+  limitSessions?: number
   hasAvailableQuota?: boolean
   className?: string
   showUpgradeHint?: boolean
@@ -13,10 +14,12 @@ interface QuotaCardProps {
 export default function QuotaCard({
   planType = 'FREE',
   remainingSessions = 0,
+  limitSessions,
   hasAvailableQuota = true,
   className,
   showUpgradeHint = true,
 }: QuotaCardProps) {
+  const navigate = useNavigate()
   const isExhausted = !hasAvailableQuota || remainingSessions <= 0
   const isLow = remainingSessions === 1
 
@@ -56,7 +59,9 @@ export default function QuotaCard({
             </div>
 
             <p className="font-semibold text-base text-foreground mt-0.5">
-              <span className="tabular-nums font-mono">{remainingSessions}</span> {remainingSessions === 1 ? 'Session' : 'Sessions'} Remaining
+              <span className="tabular-nums font-mono">{remainingSessions}</span>
+              {limitSessions !== undefined ? <span className="text-muted-foreground font-mono text-sm"> / {limitSessions}</span> : null}{' '}
+              {remainingSessions === 1 ? 'Session' : 'Sessions'} Remaining
             </p>
           </div>
         </div>
@@ -81,6 +86,7 @@ export default function QuotaCard({
           <span>Quota exhausted for this billing cycle.</span>
           <button
             type="button"
+            onClick={() => navigate('/billing/plans')}
             className="text-xs font-semibold text-foreground underline hover:text-foreground/80 cursor-pointer"
           >
             Upgrade Plan

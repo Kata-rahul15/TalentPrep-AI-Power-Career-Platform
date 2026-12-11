@@ -48,6 +48,7 @@ public class ResumeController {
     public ResponseEntity<ResumeResponse> uploadResume(
             @RequestHeader(name = AUTH_USER_ID_HEADER, required = false) UUID authUserId,
             @RequestHeader(name = FALLBACK_USER_ID_HEADER, required = false) UUID fallbackUserId,
+            @RequestHeader(name = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestParam("resumeName") String resumeName,
             @RequestParam("file") MultipartFile file) {
 
@@ -61,6 +62,7 @@ public class ResumeController {
                 .userId(userId)
                 .resumeName(resumeName.trim())
                 .file(file)
+                .idempotencyKey(idempotencyKey != null && !idempotencyKey.isBlank() ? idempotencyKey.trim() : null)
                 .build();
 
         log.info("POST /api/resumes/upload — user={}, file={}", userId,

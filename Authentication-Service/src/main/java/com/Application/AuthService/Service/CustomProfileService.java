@@ -36,12 +36,10 @@ public class CustomProfileService implements UserDetailsService {
                         authorities.add(
                                 new SimpleGrantedAuthority(permission.name())
                         ));
-//
-//        return User.builder()
-//                .username(existingUser.getEmail())
-//                .password(existingUser.getPassword())
-//                .authorities(authorities)
-//                .build();
-        return new CustomUserPrincipal(existingUser,authorities);
+
+        if (existingUser.getPassword() == null) {
+            existingUser.setPassword("");
+        }
+        return new CustomUserPrincipal(existingUser, authorities);
     }
 }

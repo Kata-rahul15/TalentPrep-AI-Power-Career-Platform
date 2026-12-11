@@ -2,6 +2,7 @@ package com.Application.AuthService.Security;
 
 import com.Application.AuthService.Entity.Role;
 import com.Application.AuthService.Service.BlacklistService;
+import com.Application.AuthService.Service.UserAccessControlService;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
@@ -26,6 +27,7 @@ public class JwtFilter extends OncePerRequestFilter {
 
     private final JwtUtil jwtUtil;
     private final BlacklistService blacklistService;
+    private final UserAccessControlService userAccessControlService;
 
     @Override
     protected void doFilterInternal(
@@ -57,9 +59,25 @@ public class JwtFilter extends OncePerRequestFilter {
 
                 String email = claims.getSubject();
                 String roleClaim = claims.get("role", String.class);
+                String userId = claims.get("userId", String.class);
 
                 if (email == null || roleClaim == null) {
                     filterChain.doFilter(request, response);
+                    return;
+                }
+
+                if (userAccessControlService.isUserBlockedInRedis(userId)) {
+                    response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                    response.setContentType("application/json");
+                    response.getWriter().write("{\"error\":true,\"errorCode\":\"ACCOUNT_RESTRICTED\",\"message\":\"Account access has been restricted.\"}");
+                    return;
+                }
+
+                if (userAccessControlService.isTokenRevokedForUser(userId, claims.getIssuedAt())) {
+                    response.sendError(
+                            HttpServletResponse.SC_UNAUTHORIZED,
+                            "Session has been revoked"
+                    );
                     return;
                 }
 

@@ -80,7 +80,7 @@ public class QuestionPreparationWorker {
             }
 
             // Note: InterviewQuestionService.prepareNextMainQuestion executes the LLM outside locks, then locks round briefly
-            questionService.prepareNextMainQuestion(session, round, context, history, rootQuestionId);
+            questionService.prepareNextMainQuestion(session, round, context, history, rootQuestionId, taskId);
             coordinator.onMainQuestionPrepared(taskId, sessionId, rootQuestionId);
             log.info("Prepared next main question for root question {}", rootQuestionId);
         } catch (Exception ex) {

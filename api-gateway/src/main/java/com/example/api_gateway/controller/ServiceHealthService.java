@@ -36,7 +36,8 @@ public class ServiceHealthService {
         GATEWAY("gateway"),
         AUTH("auth"),
         RESUME("resume"),
-        INTERVIEW("interview");
+        INTERVIEW("interview"),
+        PAYMENT("payment");
 
         private final String jsonKey;
 
@@ -72,6 +73,7 @@ public class ServiceHealthService {
             @Value("${AUTH_SERVICE_URL:http://localhost:8081}") String authUrl,
             @Value("${RESUME_SERVICE_URL:http://localhost:8082}") String resumeUrl,
             @Value("${INTERVIEW_SERVICE_URL:http://localhost:8083}") String interviewUrl,
+            @Value("${PAYMENT_SERVICE_URL:http://localhost:8084}") String paymentUrl,
             @Value("${wakeup.response-timeout-ms:15000}") long responseTimeoutMs,
             @Value("${wakeup.max-monitoring-seconds:540}") long maxMonitoringSeconds,
             @Value("${wakeup.initial-retry-delay-ms:3000}") long initialRetryDelayMs,
@@ -84,6 +86,7 @@ public class ServiceHealthService {
                 authUrl,
                 resumeUrl,
                 interviewUrl,
+                paymentUrl,
                 responseTimeoutMs,
                 maxMonitoringSeconds,
                 initialRetryDelayMs,
@@ -104,6 +107,35 @@ public class ServiceHealthService {
             long initialRetryDelayMs,
             long maxRetryDelayMs,
             double jitterRatio) {
+        this(
+                healthProbe,
+                scheduler,
+                clock,
+                authUrl,
+                resumeUrl,
+                interviewUrl,
+                "http://localhost:8084",
+                responseTimeoutMs,
+                maxMonitoringSeconds,
+                initialRetryDelayMs,
+                maxRetryDelayMs,
+                jitterRatio
+        );
+    }
+
+    ServiceHealthService(
+            HealthProbe healthProbe,
+            Scheduler scheduler,
+            Clock clock,
+            String authUrl,
+            String resumeUrl,
+            String interviewUrl,
+            String paymentUrl,
+            long responseTimeoutMs,
+            long maxMonitoringSeconds,
+            long initialRetryDelayMs,
+            long maxRetryDelayMs,
+            double jitterRatio) {
         this.healthProbe = healthProbe;
         this.scheduler = scheduler;
         this.clock = clock;
@@ -117,6 +149,65 @@ public class ServiceHealthService {
         trackers.put(ServiceKey.AUTH, new ServiceTracker(ServiceKey.AUTH, buildUrl(authUrl, "/api/auth/health")));
         trackers.put(ServiceKey.RESUME, new ServiceTracker(ServiceKey.RESUME, buildUrl(resumeUrl, "/health")));
         trackers.put(ServiceKey.INTERVIEW, new ServiceTracker(ServiceKey.INTERVIEW, buildUrl(interviewUrl, "/health")));
+        trackers.put(ServiceKey.PAYMENT, new ServiceTracker(ServiceKey.PAYMENT, buildUrl(paymentUrl, "/health")));
+    }
+
+    public Mono<java.util.List<Map<String, Object>>> checkPlatformServicesHealth() {
+        java.util.List<Mono<Map<String, Object>>> probes = new java.util.ArrayList<>();
+        probes.add(Mono.fromSupplier(() -> {
+            Map<String, Object> gw = new LinkedHashMap<>();
+            gw.put("service", "api-gateway");
+            gw.put("status", "UP");
+            gw.put("latencyMs", 0L);
+            gw.put("lastCheckedAt", clock.instant().toString());
+            gw.put("error", null);
+            return gw;
+        }));
+        for (ServiceKey key : new ServiceKey[]{ServiceKey.AUTH, ServiceKey.RESUME, ServiceKey.INTERVIEW, ServiceKey.PAYMENT}) {
+            ServiceTracker tracker = trackers.get(key);
+            long startNs = System.nanoTime();
+            probes.add(healthProbe.check(tracker.url)
+                    .timeout(Duration.ofMillis(Math.min(responseTimeoutMs, 6000L)), scheduler)
+                    .map(ok -> {
+                        long latencyMs = (System.nanoTime() - startNs) / 1_000_000L;
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        row.put("service", displayServiceName(key));
+                        row.put("status", Boolean.TRUE.equals(ok) ? "UP" : "DOWN");
+                        row.put("latencyMs", latencyMs);
+                        row.put("lastCheckedAt", clock.instant().toString());
+                        row.put("error", Boolean.TRUE.equals(ok) ? null : "Unhealthy status response");
+                        return row;
+                    })
+                    .onErrorResume(err -> {
+                        long latencyMs = (System.nanoTime() - startNs) / 1_000_000L;
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        row.put("service", displayServiceName(key));
+                        row.put("status", "DOWN");
+                        row.put("latencyMs", latencyMs);
+                        row.put("lastCheckedAt", clock.instant().toString());
+                        row.put("error", summarizeError(err));
+                        return Mono.just(row);
+                    }));
+        }
+        return Mono.zip(probes, results -> {
+            java.util.List<Map<String, Object>> list = new java.util.ArrayList<>(results.length);
+            for (Object r : results) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> m = (Map<String, Object>) r;
+                list.add(m);
+            }
+            return list;
+        });
+    }
+
+    private static String displayServiceName(ServiceKey key) {
+        return switch (key) {
+            case GATEWAY -> "api-gateway";
+            case AUTH -> "authentication-service";
+            case RESUME -> "resume-rag-service";
+            case INTERVIEW -> "interview-service";
+            case PAYMENT -> "payment-service";
+        };
     }
 
     private static HealthProbe createWebClientProbe(WebClient webClient) {

@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import {
   User,
   Settings,
+  CreditCard,
   HelpCircle,
   FileCheck,
   ShieldCheck,
@@ -15,6 +16,7 @@ import TalentPrepLogo from '@/shared/components/common/TalentPrepLogo'
 import { cn } from '@/shared/utils/utils'
 
 const accountNav = [
+  { to: '/billing', label: 'Billing & Plans', icon: CreditCard, match: (p: string) => p.startsWith('/billing') },
   { to: '/profile', label: 'Profile', icon: User, match: (p: string) => p === '/profile' },
   { to: '/settings', label: 'Settings', icon: Settings, match: (p: string) => p === '/settings' },
 ]

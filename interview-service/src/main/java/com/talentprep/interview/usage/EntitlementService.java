@@ -1,5 +1,6 @@
 package com.talentprep.interview.usage;
 
+import com.talentprep.interview.billing.InterviewPaymentClient;
 import com.talentprep.interview.entity.InterviewUsage;
 import com.talentprep.interview.entity.enums.PlanType;
 import com.talentprep.interview.exception.QuotaExceededException;
@@ -24,6 +25,12 @@ public class EntitlementService {
     private final int freeTierLimit;
     private final int proTierLimit;
     private final boolean enforced;
+    private InterviewPaymentClient paymentClient;
+
+    @Autowired(required = false)
+    public void setPaymentClient(InterviewPaymentClient paymentClient) {
+        this.paymentClient = paymentClient;
+    }
 
     public EntitlementService(
             InterviewUsageRepository usageRepository,
@@ -36,29 +43,69 @@ public class EntitlementService {
     public EntitlementService(
             InterviewUsageRepository usageRepository,
             @Value("${talentprep.entitlement.free-tier-session-limit:3}") int freeTierLimit,
-            @Value("${talentprep.entitlement.pro-tier-monthly-limit:50}") int proTierLimit,
-            @Value("${talentprep.entitlement.enforced:false}") boolean enforced) {
+            @Value("${talentprep.entitlement.pro-tier-monthly-limit:10}") int proTierLimit,
+            @Value("${talentprep.entitlement.enforced:true}") boolean enforced) {
         this.usageRepository = usageRepository;
         this.freeTierLimit = freeTierLimit;
         this.proTierLimit = proTierLimit;
         this.enforced = enforced;
     }
 
+    public int getFreeTierLimit() {
+        return freeTierLimit;
+    }
+
+    public int getProTierLimit() {
+        return proTierLimit;
+    }
+
     public boolean isEnforced() {
-        return enforced;
+        return enforced || isRemoteQuotaEnabled();
+    }
+
+    public boolean isRemoteQuotaEnabled() {
+        return paymentClient != null && paymentClient.isRemoteQuotaEnabled();
+    }
+
+    public UUID reserveRemoteQuota(UUID userId, String idempotencyKey) {
+        if (!isRemoteQuotaEnabled()) return null;
+        String key = (idempotencyKey != null && !idempotencyKey.isBlank())
+                ? "interview-" + idempotencyKey
+                : "interview-" + UUID.randomUUID();
+        return paymentClient.reserveInterviewQuota(userId, key);
+    }
+
+    public boolean consumeRemoteQuota(UUID reservationId, UUID sessionId) {
+        if (reservationId != null && isRemoteQuotaEnabled()) {
+            return paymentClient.consumeInterviewQuota(reservationId, sessionId);
+        }
+        return true;
+    }
+
+    public boolean releaseRemoteQuota(UUID reservationId, String reason) {
+        if (reservationId != null && isRemoteQuotaEnabled()) {
+            return paymentClient.releaseInterviewQuota(reservationId, reason);
+        }
+        return true;
+    }
+
+    public java.util.Map<String, Object> fetchRemoteEntitlement(UUID userId) {
+        return isRemoteQuotaEnabled() ? paymentClient.fetchEntitlement(userId) : null;
     }
 
     /**
      * Atomically locks the user's usage record and checks quota before reserving a session.
-     * Prevents race conditions from simultaneous requests.
+     * When remote Payment-Service quota is enabled, Payment-Service is the sole authoritative
+     * quota store, so local interview_usage does not maintain a competing counter.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public InterviewUsage reserveSessionQuota(UUID userId) {
         if (userId == null) {
             throw new IllegalArgumentException("User ID must not be null.");
         }
-        if (!enforced) {
-            log.debug("Entitlement enforcement disabled; granting unlimited interview access for user {}", userId);
+        if (!enforced || isRemoteQuotaEnabled()) {
+            log.debug("Local entitlement reservation skipped (enforced={}, remoteEnabled={}) for user {}",
+                    enforced, isRemoteQuotaEnabled(), userId);
             return getUserUsage(userId);
         }
 
@@ -93,7 +140,7 @@ public class EntitlementService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void lockUsage(UUID userId) {
-        if (userId == null || !enforced) return;
+        if (userId == null || !enforced || isRemoteQuotaEnabled()) return;
         getOrCreateUsageWithLock(userId);
     }
 
@@ -102,7 +149,7 @@ public class EntitlementService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void consumeSessionQuota(UUID userId) {
-        if (userId == null || !enforced) return;
+        if (userId == null || !enforced || isRemoteQuotaEnabled()) return;
 
         InterviewUsage usage = getOrCreateUsageWithLock(userId);
         if (usage.getSessionsReserved() > 0) {
@@ -119,7 +166,7 @@ public class EntitlementService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void releaseReservation(UUID userId) {
-        if (userId == null || !enforced) return;
+        if (userId == null || !enforced || isRemoteQuotaEnabled()) return;
 
         InterviewUsage usage = getOrCreateUsageWithLock(userId);
         if (usage.getSessionsReserved() > 0) {

@@ -3,6 +3,7 @@ package com.talentprep.interview.repository;
 import com.talentprep.interview.entity.InterviewSession;
 import com.talentprep.interview.entity.enums.InterviewStatus;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -24,6 +25,10 @@ public interface InterviewSessionRepository extends JpaRepository<InterviewSessi
 
     List<InterviewSession> findAllByStatusIn(List<InterviewStatus> statuses);
 
+    List<InterviewSession> findAllByStatusAndExpiresAtBefore(InterviewStatus status, java.time.LocalDateTime cutoff);
+
+    List<InterviewSession> findByQuotaStatusIn(List<String> statuses, Pageable pageable);
+
     @Query("SELECT s FROM InterviewSession s LEFT JOIN FETCH s.rounds WHERE s.id = :id")
     Optional<InterviewSession> findByIdWithRounds(@Param("id") UUID id);
 
@@ -33,5 +38,13 @@ public interface InterviewSessionRepository extends JpaRepository<InterviewSessi
     Optional<InterviewSession> findByUserIdAndIdempotencyKey(UUID userId, String idempotencyKey);
 
     long countByUserIdAndStatus(UUID userId, InterviewStatus status);
+
+    long countByUserId(UUID userId);
+
+    long countByStatus(InterviewStatus status);
+
+    long countByCreatedAtGreaterThanEqual(java.time.LocalDateTime since);
+
+    List<InterviewSession> findAllByCreatedAtGreaterThanEqualOrderByCreatedAtAsc(java.time.LocalDateTime since);
 }
 

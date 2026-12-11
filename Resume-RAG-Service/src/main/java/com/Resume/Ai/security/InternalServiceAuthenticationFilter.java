@@ -41,7 +41,8 @@ public class InternalServiceAuthenticationFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         return path.equals("/health")
                 || path.equals("/actuator/health")
-                || path.startsWith("/actuator/health/");
+                || path.startsWith("/actuator/health/")
+                || path.startsWith("/internal/admin/");
     }
 
     @Override

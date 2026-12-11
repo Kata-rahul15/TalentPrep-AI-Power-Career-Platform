@@ -259,6 +259,9 @@ export function useUploadResume() {
         queryClient.invalidateQueries({
           queryKey: resumeKeys.all,
         })
+        queryClient.invalidateQueries({
+          queryKey: ['billing'],
+        })
       }
     },
   })
