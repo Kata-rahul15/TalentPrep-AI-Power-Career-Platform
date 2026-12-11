@@ -1,11 +1,11 @@
+
 package com.example.api_gateway.dto;
 
 import java.util.Map;
 
 /**
- * Aggregated wake-up and readiness status response returned by the API Gateway.
- * Retains legacy top-level fields for /health/ready backward compatibility alongside
- * per-service independent states.
+ * Aggregated wake-up and readiness status response returned by API Gateway.
+ * Retains legacy top-level fields for backward compatibility.
  */
 public record ServiceWakeupStatusResponse(
         String status,
@@ -17,6 +17,7 @@ public record ServiceWakeupStatusResponse(
         String authService,
         String resumeService,
         String interviewService,
+        String paymentService,
         Map<String, ServiceStatusDto> services
 ) {
 }
