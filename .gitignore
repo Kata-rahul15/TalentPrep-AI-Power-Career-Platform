@@ -32,8 +32,9 @@ Thumbs.db
 # Ignore service-specific documentation
 /Authentication-Service/docs/
 /Resume-RAG-Service/docs/
-/docs/
+**/docs/
 /interview-service/docs/
+/Payment-Service/docs/
 /Payments-Service/docs/
 
 # Ignore zip archives
