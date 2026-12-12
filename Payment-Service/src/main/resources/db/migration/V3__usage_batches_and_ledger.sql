@@ -25,7 +25,7 @@ CREATE INDEX IF NOT EXISTS idx_ai_usage_calc_status ON ai_usage_records (calcula
 
 CREATE TABLE IF NOT EXISTS usage_batches (
     id UUID PRIMARY KEY,
-    batch_id VARCHAR(100) NOT NULL UNIQUE,
+    batch_id VARCHAR(100) NOT NULL,
     source_service VARCHAR(60) NOT NULL,
     status VARCHAR(30) NOT NULL DEFAULT 'SCHEDULED',
     record_count INT NOT NULL DEFAULT 0,
@@ -52,7 +52,7 @@ CREATE INDEX IF NOT EXISTS idx_usage_batches_source_sched ON usage_batches (sour
 CREATE TABLE IF NOT EXISTS usage_batch_items (
     id UUID PRIMARY KEY,
     batch_id VARCHAR(100) NOT NULL,
-    usage_id VARCHAR(150) NOT NULL UNIQUE,
+    usage_id VARCHAR(150) NOT NULL,
     processing_status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
     error_message TEXT,
     processed_at TIMESTAMP WITH TIME ZONE,
@@ -64,7 +64,7 @@ CREATE INDEX IF NOT EXISTS idx_usage_batch_items_batch_status ON usage_batch_ite
 
 CREATE TABLE IF NOT EXISTS ai_cost_ledger (
     id UUID PRIMARY KEY,
-    usage_id VARCHAR(150) NOT NULL UNIQUE,
+    usage_id VARCHAR(150) NOT NULL,
     batch_id VARCHAR(100) NOT NULL,
     user_id UUID NOT NULL,
     source_service VARCHAR(60) NOT NULL,
