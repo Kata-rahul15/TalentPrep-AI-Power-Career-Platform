@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -35,7 +36,7 @@ public class ResumeAiAnalyzer {
 
     private final ChatClient chatClient;
 
-    public ResumeAiAnalyzer(@Qualifier("resumeAnalysisChatClient") ChatClient chatClient) {
+    public ResumeAiAnalyzer(@Qualifier("resumeAnalysisChatClient") @Lazy ChatClient chatClient) {
         this.chatClient = chatClient;
     }
 

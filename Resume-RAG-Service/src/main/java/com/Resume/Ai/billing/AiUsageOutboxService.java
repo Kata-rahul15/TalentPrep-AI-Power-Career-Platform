@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -20,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Service
 public class AiUsageOutboxService {
@@ -33,6 +35,7 @@ public class AiUsageOutboxService {
     private final ResumeBillingProperties properties;
     private AiCostCalculationService costCalculationService;
     private TransactionTemplate transactionTemplate;
+    private final ReentrantLock flushLock = new ReentrantLock();
 
     public AiUsageOutboxService(
             ResumeAiUsageOutboxRepository outboxRepository,
@@ -152,11 +155,13 @@ public class AiUsageOutboxService {
         }
     }
 
+    @Async("usageCalculationExecutor")
     @EventListener(ApplicationReadyEvent.class)
     public void recoverOnStartup() {
         if (!properties.isUsageReportingEnabled()) {
             return;
         }
+        flushLock.lock();
         try {
             int reconciled = reconcilePendingCalculations();
             int recoveredProcessing = recoverStuckProcessing(Instant.now());
@@ -165,9 +170,11 @@ public class AiUsageOutboxService {
                 log.info("[AI_USAGE_OUTBOX] startup_recovery service={} reconciledCalculations={} recoveredProcessing={} recoveredFailed={}",
                         SOURCE_SERVICE, reconciled, recoveredProcessing, recoveredFailed);
             }
-            flushPendingUsage();
+            flushPendingUsageInternal();
         } catch (Exception ex) {
             log.warn("[AI_USAGE_OUTBOX] startup_recovery_failed service={} error={}", SOURCE_SERVICE, ex.getMessage());
+        } finally {
+            flushLock.unlock();
         }
     }
 
@@ -176,6 +183,17 @@ public class AiUsageOutboxService {
         if (!properties.isUsageReportingEnabled()) {
             return 0;
         }
+        if (!flushLock.tryLock()) {
+            return 0;
+        }
+        try {
+            return flushPendingUsageInternal();
+        } finally {
+            flushLock.unlock();
+        }
+    }
+
+    private int flushPendingUsageInternal() {
         reconcilePendingCalculations();
         recoverStuckProcessing(Instant.now().minusSeconds(PROCESSING_LEASE_SECONDS));
 

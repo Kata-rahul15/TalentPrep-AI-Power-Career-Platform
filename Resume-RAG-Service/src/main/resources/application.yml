@@ -12,6 +12,8 @@ spring:
       port: ${redis_port:6379}
       username: ${redis_username:}
       password: ${redis_password:}
+      repositories:
+        enabled: false
 
   datasource:
     url: ${DB_URL}
