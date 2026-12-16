@@ -1,14 +1,31 @@
 package com.Resume.Ai.parser;
 
+import com.Resume.Ai.config.ResumeValidationProperties;
+import com.Resume.Ai.exception.ResumeParsingException;
+import com.Resume.Ai.validation.ResumeFileValidator;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.tika.detect.DefaultDetector;
+import org.apache.tika.mime.MediaType;
+import org.apache.tika.parser.AutoDetectParser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.Resource;
+import org.springframework.mock.web.MockMultipartFile;
 
+import java.io.ByteArrayOutputStream;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ResumeParserTest {
 
@@ -126,5 +143,95 @@ class ResumeParserTest {
                 .contains("rahul@example.com")
                 .contains("linkedin.com")
                 .contains("github.com");
+    }
+
+    @Test
+    @DisplayName("Validates and extracts text from a real PDF document")
+    void parse_realPdf_extractsTextAndValidatesMime() throws Exception {
+        byte[] pdfBytes;
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            PDPage page = new PDPage();
+            doc.addPage(page);
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                cs.beginText();
+                cs.setFont(PDType1Font.HELVETICA, 12);
+                cs.newLineAtOffset(50, 700);
+                cs.showText("SUMMARY");
+                cs.newLineAtOffset(0, -20);
+                cs.showText("Senior Java Developer with Spring Boot experience.");
+                cs.endText();
+            }
+            doc.save(out);
+            pdfBytes = out.toByteArray();
+        }
+
+        ResumeValidationProperties props = new ResumeValidationProperties();
+        props.setAllowedMimeTypes(List.of("application/pdf"));
+        new ResumeFileValidator(props).validate(
+                new MockMultipartFile("file", "resume.pdf", "application/pdf", pdfBytes));
+
+        ParsedResumeText parsed = parser.parse(new ByteArrayResource(pdfBytes), "application/pdf");
+        assertThat(parsed.normalizedText()).contains("Senior Java Developer with Spring Boot experience.");
+        assertThat(parsed.sections().get("SUMMARY")).contains("Senior Java Developer");
+    }
+
+    @Test
+    @DisplayName("Handles AES-encrypted PDF cleanly via BouncyCastle without missing class errors")
+    void parse_encryptedPdf_throwsResumeParsingException() throws Exception {
+        byte[] encryptedPdf;
+        try (PDDocument doc = new PDDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            doc.addPage(new PDPage());
+            StandardProtectionPolicy policy = new StandardProtectionPolicy("owner123", "user123", new AccessPermission());
+            policy.setEncryptionKeyLength(256);
+            doc.protect(policy);
+            doc.save(out);
+            encryptedPdf = out.toByteArray();
+        }
+
+        assertThatThrownBy(() -> parser.parse(new ByteArrayResource(encryptedPdf), "application/pdf"))
+                .isInstanceOf(ResumeParsingException.class);
+    }
+
+    @Test
+    @DisplayName("Validates and extracts text from a real DOCX document")
+    void parse_realDocx_extractsTextAndValidatesMime() throws Exception {
+        byte[] docxBytes;
+        try (XWPFDocument doc = new XWPFDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            doc.createParagraph().createRun().setText("SKILLS");
+            doc.createParagraph().createRun().setText("Java, PostgreSQL, Redis, Docker");
+            doc.write(out);
+            docxBytes = out.toByteArray();
+        }
+
+        ResumeValidationProperties props = new ResumeValidationProperties();
+        props.setAllowedMimeTypes(List.of("application/vnd.openxmlformats-officedocument.wordprocessingml.document"));
+        new ResumeFileValidator(props).validate(
+                new MockMultipartFile(
+                        "file",
+                        "resume.docx",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        docxBytes));
+
+        ParsedResumeText parsed = parser.parse(
+                new ByteArrayResource(docxBytes),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        assertThat(parsed.normalizedText()).contains("Java, PostgreSQL, Redis, Docker");
+        assertThat(parsed.sections().get("SKILLS")).contains("PostgreSQL");
+    }
+
+    @Test
+    @DisplayName("Registers PDF, DOC, and DOCX parsers and container detectors")
+    void tikaModules_includePdfDocAndDocxSupport() {
+        AutoDetectParser autoDetectParser = new AutoDetectParser();
+        assertThat(autoDetectParser.getParsers())
+                .containsKeys(
+                        MediaType.application("pdf"),
+                        MediaType.application("msword"),
+                        MediaType.application("vnd.openxmlformats-officedocument.wordprocessingml.document"));
+
+        DefaultDetector detector = new DefaultDetector();
+        assertThat(detector.getDetectors())
+                .extracting(d -> d.getClass().getSimpleName())
+                .contains("POIFSContainerDetector", "DefaultZipContainerDetector");
     }
 }

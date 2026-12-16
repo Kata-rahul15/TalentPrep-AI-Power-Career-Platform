@@ -4,6 +4,7 @@ import com.Resume.Ai.config.ResumeValidationProperties;
 import com.Resume.Ai.exception.InvalidResumeFileException;
 import com.Resume.Ai.exception.UnsupportedResumeFormatException;
 import org.apache.tika.Tika;
+import org.apache.tika.detect.DefaultDetector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -21,11 +22,25 @@ public class ResumeFileValidator {
     private static final int FILENAME_MAX_LENGTH = 255;
 
     private final ResumeValidationProperties validationProperties;
-    private final Tika tika;
+    private volatile Tika tika;
 
     public ResumeFileValidator(ResumeValidationProperties validationProperties) {
         this.validationProperties = validationProperties;
-        this.tika = new Tika();
+    }
+
+    private Tika getTika() {
+        Tika instance = tika;
+        if (instance == null) {
+            synchronized (this) {
+                instance = tika;
+                if (instance == null) {
+                    // Use DefaultDetector only so validation never initializes full Tika parsers.
+                    instance = new Tika(new DefaultDetector());
+                    tika = instance;
+                }
+            }
+        }
+        return instance;
     }
 
     public void validate(MultipartFile file) {
@@ -78,7 +93,7 @@ public class ResumeFileValidator {
     private void checkMimeType(MultipartFile file) {
         String detectedMimeType;
         try {
-            detectedMimeType = tika.detect(file.getInputStream(), file.getOriginalFilename());
+            detectedMimeType = getTika().detect(file.getInputStream(), file.getOriginalFilename());
         } catch (IOException e) {
             log.warn("MIME detection failed for '{}'; falling back to Content-Type header.",
                     file.getOriginalFilename());
