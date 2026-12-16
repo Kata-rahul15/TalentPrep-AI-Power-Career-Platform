@@ -21,9 +21,12 @@ spring:
     password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
     hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      idle-timeout: ${DB_POOL_IDLE_TIMEOUT_MS:180000}
       max-lifetime: 300000
       keepalive-time: 60000
-      connection-timeout: 30000
+      connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:15000}
       validation-timeout: 5000
 
   ai:
@@ -33,7 +36,7 @@ spring:
         text: google-genai
     vectorstore:
       pgvector:
-        initialize-schema: true
+        initialize-schema: ${PGVECTOR_INIT_SCHEMA:true}
         schema-name: public
         table-name: vector_store
         dimensions: 768
@@ -62,7 +65,7 @@ spring:
 
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: ${JPA_DDL_AUTO:update}
     properties:
       hibernate:
         format_sql: true
