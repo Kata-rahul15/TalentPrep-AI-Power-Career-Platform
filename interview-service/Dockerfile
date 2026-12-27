@@ -1,39 +1,68 @@
-
-# Build stage
+# ============================================================
+# Build Stage
+# ============================================================
 FROM eclipse-temurin:17-jdk AS builder
 
 WORKDIR /app
 
-# Copy Maven wrapper and dependency configuration first
+# Copy Maven wrapper and dependency configuration first to reuse cached layers.
 COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
 
 RUN chmod +x mvnw
 
-# Cache dependencies
-RUN ./mvnw -B -DskipTests dependency:go-offline
+RUN --mount=type=cache,target=/root/.m2 \
+    ./mvnw -B -DskipTests dependency:go-offline
 
-# Copy application source
 COPY src/ src/
 
-# Build without compiling or executing tests
-RUN ./mvnw -B -Dmaven.test.skip=true package
+# Package and extract inside the builder stage so app.jar never enters a runtime layer.
+RUN --mount=type=cache,target=/root/.m2 \
+    ./mvnw -B -Dmaven.test.skip=true package \
+    && set -eux \
+    && JAR="$(find target -maxdepth 1 -type f -name '*.jar' ! -name '*-plain.jar' | head -n 1)" \
+    && test -n "$JAR" \
+    && cp "$JAR" /app/app.jar \
+    && java -Djarmode=tools -jar /app/app.jar extract --destination /app/extracted \
+    && rm -f /app/app.jar
 
-# Copy executable JAR
-RUN set -eux; \
-    JAR="$(find target -maxdepth 1 -type f -name '*.jar' ! -name '*-plain.jar' | head -n 1)"; \
-    test -n "$JAR"; \
-    cp "$JAR" /app/app.jar
 
-# Runtime stage
-FROM eclipse-temurin:17-jre
+# ============================================================
+# Runtime Stage
+# ============================================================
+FROM eclipse-temurin:17-jre-jammy
 
 WORKDIR /app
 
-COPY --from=builder /app/app.jar ./app.jar
+COPY --from=builder /app/extracted /app/extracted
+
+# Generate an AppCDS archive using inline dummy CLI overrides only (never stored in ENV).
+RUN set -eux; \
+    java -XX:TieredStopAtLevel=1 \
+         -XX:ArchiveClassesAtExit=/app/extracted/application.jsa \
+         -Dspring.context.exit=onRefresh \
+         -jar /app/extracted/app.jar \
+         --DB_URL=jdbc:postgresql://localhost:5432/dummy \
+         --DB_USERNAME=dummy \
+         --DB_PASSWORD=dummy \
+         --GROQ_API_KEY=dummy \
+         --spring.jpa.hibernate.ddl-auto=none \
+         --spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access=false \
+         --spring.jpa.properties.jakarta.persistence.database-product-name=PostgreSQL \
+         --spring.jpa.properties.jakarta.persistence.database-major-version=17 \
+         --spring.datasource.hikari.initialization-fail-timeout=-1 \
+         --spring.datasource.hikari.minimum-idle=0 \
+         --spring.datasource.hikari.connection-timeout=1000 \
+         --talentprep.billing.usage-reporting-enabled=false \
+         --talentprep.billing.remote-quota-enforced=false \
+         --server.port=0; \
+    test -s /app/extracted/application.jsa
+
+# 60% heap cap leaves non-heap headroom on 512MB Render containers (baseline RSS hit 504MiB).
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=60.0"
+ENV JVM_STARTUP_OPTS="-XX:TieredStopAtLevel=1"
 
 EXPOSE 8083
 
-ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0"
-
-ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar --server.port=${PORT:-8083}"]
+# exec promotes java to PID 1 for graceful SIGTERM shutdown; supports Render PORT.
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS $JVM_STARTUP_OPTS -XX:SharedArchiveFile=/app/extracted/application.jsa -jar /app/extracted/app.jar --server.port=${PORT:-8083}"]
