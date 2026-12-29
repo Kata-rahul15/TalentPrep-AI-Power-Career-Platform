@@ -109,7 +109,21 @@ public class ResumeParser {
         register("PERSONAL DETAILS", "CONTACT");
     }
 
-    private final AutoDetectParser tikaParser = new AutoDetectParser();
+    private volatile AutoDetectParser tikaParser;
+
+    private AutoDetectParser getTikaParser() {
+        AutoDetectParser parser = tikaParser;
+        if (parser == null) {
+            synchronized (this) {
+                parser = tikaParser;
+                if (parser == null) {
+                    parser = new AutoDetectParser();
+                    tikaParser = parser;
+                }
+            }
+        }
+        return parser;
+    }
 
     public ParsedResumeText parse(Resource resource, String mimeType) {
         log.info("Parsing resume resource: {}", resource.getDescription());
@@ -148,7 +162,7 @@ public class ResumeParser {
                 context.set(PDFParserConfig.class, pdfConfig);
             }
 
-            tikaParser.parse(stream, handler, metadata, context);
+            getTikaParser().parse(stream, handler, metadata, context);
             return handler.toString();
         } catch (IOException e) {
             throw new ResumeParsingException("Could not read resume file for parsing.", e);

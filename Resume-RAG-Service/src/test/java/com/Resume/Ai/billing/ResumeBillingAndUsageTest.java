@@ -376,6 +376,58 @@ class ResumeBillingAndUsageTest {
         verify(billingClient, never()).pushUsageBatch(anyList());
     }
 
+    @Test
+    void startupRecoveryReconcilesAndFlushesWithoutOverlappingScheduledFlush() throws Exception {
+        ResumeAiUsageOutbox dueRow = ResumeAiUsageOutbox.builder()
+                .id(UUID.randomUUID())
+                .usageId("res-startup-" + UUID.randomUUID())
+                .sourceService("RESUME_RAG_SERVICE")
+                .userId(UUID.randomUUID())
+                .featureName("RESUME_RAG")
+                .operationName("RAG_QA")
+                .provider("GROQ")
+                .model("qwen/qwen3.8-27b")
+                .inputTokens(100L)
+                .outputTokens(50L)
+                .totalTokens(150L)
+                .totalCost(new BigDecimal("0.00005000"))
+                .currency("USD")
+                .pricingVersion("v1-2026-12")
+                .calculationStatus("CALCULATED")
+                .callSucceeded(true)
+                .usageTimestamp(Instant.now())
+                .status("PENDING")
+                .attempts(0)
+                .nextAttemptAt(Instant.now().minusSeconds(1))
+                .build();
+
+        when(outboxRepository.findPendingCalculation(any())).thenReturn(List.of());
+        when(outboxRepository.findStuckProcessing(any(), any())).thenReturn(List.of());
+        when(outboxRepository.findFailedRecords(any())).thenReturn(List.of());
+        when(outboxRepository.findDuePending(any(), any())).thenReturn(List.of(dueRow));
+
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        doAnswer(inv -> {
+            started.countDown();
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            return null;
+        }).when(billingClient).pushUsageBatch(anyList());
+
+        Thread recoveryThread = new Thread(() -> outboxService.recoverOnStartup());
+        recoveryThread.start();
+        assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
+
+        // While startup recovery holds flushLock, scheduled flush skips cleanly without duplicate push.
+        assertEquals(0, outboxService.flushPendingUsage());
+
+        release.countDown();
+        recoveryThread.join(5000);
+
+        verify(billingClient, times(1)).pushUsageBatch(anyList());
+        assertEquals("DELIVERED", dueRow.getStatus());
+    }
+
     private CallAdvisorChain mockChain(String model, int promptTokens, int completionTokens, long cachedTokens) {
         Usage usage = mock(Usage.class);
         when(usage.getPromptTokens()).thenReturn(promptTokens);
