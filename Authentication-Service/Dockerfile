@@ -63,6 +63,7 @@ RUN set -eux; \
          --spring.datasource.hikari.minimum-idle=0 \
          --spring.datasource.hikari.connection-timeout=1000 \
          --auth.admin-bootstrap.enabled=false \
+         --brevo.api-key=dummy \
          --server.port=0; \
     test -s /app/extracted/application.jsa
 
